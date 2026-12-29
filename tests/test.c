@@ -113,9 +113,74 @@ static void navigation(void) {
     assert(p.ir_bursts && p.triggers > p.ir_bursts);
 }
 
+static void comparison(void) {
+    Phantom p = calibrated();
+    int delta;
+    for(int i = 0; i < Window; ++i) {
+        assert(!phantom_change(&p.band[0], &delta));
+        sweep(&p, i < 7 ? -40 : -102);
+    }
+    assert(phantom_change(&p.band[0], &delta) && delta == 0);
+    for(int i = 0; i < 8; ++i)
+        sweep(&p, -83);
+    assert(phantom_change(&p.band[0], &delta) && delta == 19);
+    sweep(&p, -126);
+    assert(p.band[0].missing && !phantom_change(&p.band[0], &delta));
+    assert(phantom_change(&p.band[1], &delta) && !delta);
+    for(int i = 0; i < Window; ++i)
+        sweep(&p, -112);
+    assert(!p.band[0].missing && phantom_change(&p.band[0], &delta) && delta == -10);
+}
+
+static void timeline(void) {
+    Phantom p = calibrated();
+    p.elapsed_ms = UINT32_MAX - 10;
+    phantom_visit(&p, -90, 6, 9);
+    assert(p.high[Columns - 1] == 9 && p.valid[Columns - 1] == 9 && p.nevents == 2);
+    phantom_visit(&p, 1, 0, 81);
+    phantom_visit(&p, -88, 0, 15);
+    assert(p.valid[Columns - 1] == 13 && p.high[Columns - 1] == 9);
+    assert(p.elapsed_ms - p.events[0].at_ms == 96);
+    p.ir_busy = true;
+    sweep(&p, -103);
+    assert(p.high[Columns - 2] == 9 && p.valid[Columns - 1] == 7 && p.high[Columns - 1] == 0);
+    for(int i = 1; i < Columns; ++i)
+        sweep(&p, -103);
+    for(int i = 0; i < Columns; ++i)
+        assert(!p.high[i] && p.valid[i] == 7);
+    p.page = Memory;
+    phantom_key(&p, HoldOk);
+    assert(!p.nevents && !p.elapsed_ms && !p.valid[Columns - 1] && p.ir_busy);
+}
+
+static void soak(void) {
+    Phantom p = calibrated();
+    uint8_t f[Frame];
+    uint32_t rng = 37;
+    for(int i = 0; i < 1000000; ++i) {
+        rng = rng * 1664525u + 1013904223u;
+        int dbm = (int)(rng >> 24) - 168;
+        phantom_visit(&p, dbm, (rng >> 17) & 7, 90 + (rng & 3));
+        if(i % 211 == 0) {
+            phantom_key(&p, (Key)((rng >> 8) % 4));
+            phantom_render(&p, f);
+        }
+        assert(p.next < Bands && p.nevents <= Events && p.offset <= Events - 3);
+        assert(!(p.high[Columns - 1] & ~p.valid[Columns - 1]));
+        assert(p.band[p.next].recent <= Window && p.band[p.next].used <= Trace);
+    }
+    assert(p.band[0].floor == -102 && p.band[1].floor == -94 && p.band[2].floor == -87);
+    assert(p.nevents == Events && p.triggers > Events);
+}
+
 int main(void) {
+    comparison();
+    timeline();
+    soak();
     detection();
     storage();
     navigation();
-    printf("PASS  detection, persistence, navigation, demo (%zu B model)\n", sizeof(Phantom));
+    printf(
+        "PASS  detection, persistence, navigation, timeline, comparison, 1M visits (%zu B model)\n",
+        sizeof(Phantom));
 }

@@ -50,7 +50,7 @@ Action phantom_key(Phantom* p, Key key) {
 
 static void record(Phantom* p, uint8_t source, int rise) {
     memmove(p->events + 1, p->events, (Events - 1) * sizeof(Event));
-    p->events[0] = (Event){p->tick, source, rise};
+    p->events[0] = (Event){p->tick, p->elapsed_ms, source, rise};
     if(p->nevents < Events) ++p->nevents;
     ++p->triggers;
 }
@@ -86,17 +86,55 @@ static void sample(Phantom* p, int value) {
         return;
     }
     int rise = value - b->floor;
+    if(b->recent < Window) ++b->recent;
+    p->valid[Columns - 1] |= 1u << p->next;
+    if(rise >= TriggerDb) p->high[Columns - 1] |= 1u << p->next;
     ++b->visits;
-    if(rise >= 12) ++b->hits;
-    if(onset(&b->active, &b->quiet, rise >= 12, rise <= 6)) record(p, p->next, rise);
+    if(rise >= TriggerDb) ++b->hits;
+    if(onset(&b->active, &b->quiet, rise >= TriggerDb, rise <= RearmDb)) record(p, p->next, rise);
+}
+
+// Compare two disjoint samples. A missing visit breaks the recent window.
+bool phantom_change(const Band* b, int* delta) {
+    if(b->recent < Window) return false;
+    int8_t sorted[Window];
+    for(int i = 0; i < Window; ++i) {
+        int j = i;
+        int8_t v = b->trace[Trace - Window + i];
+        while(j && sorted[j - 1] > v) {
+            sorted[j] = sorted[j - 1];
+            --j;
+        }
+        sorted[j] = v;
+    }
+    *delta = sorted[Window / 2] - b->floor;
+    return true;
 }
 
 void phantom_tick(Phantom* p, int dbm, uint32_t edges) {
+    phantom_visit(p, dbm, edges, 90);
+}
+
+void phantom_visit(Phantom* p, int dbm, uint32_t edges, uint32_t elapsed_ms) {
     if(p->paused || p->menu) return;
     ++p->tick;
-    if(!p->rf_error && dbm >= -125 && dbm <= 0) sample(p, dbm);
+    p->elapsed_ms += elapsed_ms;
+    if(!p->next) {
+        memmove(p->valid, p->valid + 1, Columns - 1);
+        memmove(p->high, p->high + 1, Columns - 1);
+        p->valid[Columns - 1] = p->high[Columns - 1] = 0;
+    }
+    Band* b = &p->band[p->next];
+    b->missing = p->rf_error || dbm < -125 || dbm > 0;
+    if(b->missing) {
+        b->recent = 0;
+        b->quiet = 0;
+    } else
+        sample(p, dbm);
     p->next = (p->next + 1) % Bands;
     if(p->ir_busy) return;
+    p->valid[Columns - 1] |= 1u << Bands;
+    if(edges >= 6) p->high[Columns - 1] |= 1u << Bands;
     p->edges = edges;
     memmove(p->ir_trace, p->ir_trace + 1, Trace - 1);
     p->ir_trace[Trace - 1] = edges > 255 ? 255 : edges;
@@ -111,6 +149,7 @@ void phantom_demo(Phantom* p) {
     uint32_t t = p->tick, phase = t % 100;
     int dbm = -100 + 5 * p->next + (int)((t * 13 + t / 7) % 7) - 3;
     if(t >= Learn * Bands && phase >= 8 && phase < 24 && p->next == (1 + t / 100) % 3) dbm += 29;
+    if(t >= 300 && t % 300 >= 28 && t % 300 < 78 && p->next == 0) dbm += 16;
     phantom_tick(p, dbm, phase >= 57 && phase < 60 ? 32 : 0);
 }
 

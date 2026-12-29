@@ -1,10 +1,14 @@
 #include "phantom.h"
+#ifdef PHANTOM_TEST_DEVICE
+#include "fake_furi.h"
+#else
 #include <furi.h>
 #include <furi_hal.h>
 #include <furi_hal_infrared.h>
 #include <gui/gui.h>
 #include <storage/storage.h>
 #include <lib/subghz/devices/cc1101_configs.h>
+#endif
 #include <stdlib.h>
 
 static const uint32_t centers[Bands] = {315000000, 433920000, 868350000};
@@ -162,25 +166,27 @@ int32_t phantom_zero_app(void* args) {
     const uint32_t interval = furi_ms_to_ticks(15);
     int peak = -126;
     unsigned reads = 0;
-    uint32_t last = furi_get_tick();
+    const uint32_t hz = furi_kernel_get_tick_frequency();
+    uint32_t last = furi_get_tick(), visit_begin = last;
     while(!__atomic_load_n(&a->stop, __ATOMIC_RELAXED)) {
         Key key;
         uint32_t elapsed = furi_get_tick() - last;
         uint32_t wait = elapsed < interval ? interval - elapsed : 0;
         bool dirty = furi_message_queue_get(a->keys, &key, wait) == FuriStatusOk;
+        if(__atomic_load_n(&a->stop, __ATOMIC_RELAXED)) break;
         if(dirty) {
             bool paused = a->model.paused;
             Action action = phantom_key(&a->model, key);
             if(action == Quit) break;
             if(action == StartLive) start(a);
             if(action == SaveProfile) profile(a, true);
-            if(key == HoldOk || paused != a->model.paused || action == StartLive ||
-               action == SaveProfile) {
+            if((key == HoldOk && a->model.page == Memory) || paused != a->model.paused ||
+               action == StartLive || action == SaveProfile) {
                 reads = 0;
                 peak = -126;
                 if(key == HoldOk && a->model.page == Memory) tune(a);
                 __atomic_exchange_n(&a->edges, 0, __ATOMIC_RELAXED);
-                last = furi_get_tick();
+                visit_begin = last = furi_get_tick();
             }
         }
         if(furi_get_tick() - last >= interval) {
@@ -195,7 +201,11 @@ int32_t phantom_zero_app(void* args) {
                     if(a->model.demo)
                         phantom_demo(&a->model);
                     else {
-                        phantom_tick(&a->model, peak, edges);
+                        uint32_t now = furi_get_tick();
+                        uint32_t ticks = now - visit_begin;
+                        visit_begin = now;
+                        uint32_t ms = ticks / hz * 1000u + (ticks % hz) * 1000u / hz;
+                        phantom_visit(&a->model, peak, edges, ms);
                         tune(a);
                     }
                     dirty = true;

@@ -20,19 +20,16 @@ def preview():
     from PIL import Image
 
     sim.press(4)
-    for _ in range(121):
+    for _ in range(358):
         sim.step()
-    sim.press(2)
-    board = Image.new("RGB", (410, 146), "#171a1c")
-    for n in range(6):
-        if n == 3:
-            for _ in range(38):
-                sim.step()
+    sim.press(3)
+    board = Image.new("RGB", (410, 216), "#171a1c")
+    for n in range(9):
         screen = Image.frombytes("P", (128, 64), pixels())
         screen.putpalette([255, 166, 56, 35, 23, 16])
         board.paste(screen.convert("RGB"), (7 + n % 3 * 134, 6 + n // 3 * 70))
         sim.press(1)
-    board.resize((1230, 438), 0).save(ROOT / "docs/screens.png")
+    board.resize((1230, 648), 0).save(ROOT / "docs/screens.png")
 
 
 def desktop():

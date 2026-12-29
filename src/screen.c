@@ -17,7 +17,8 @@ static const uint8_t font[][5] = {
     {8, 20, 34, 65, 0},    {0, 65, 34, 20, 8},    {99, 19, 8, 100, 99},  {0, 54, 54, 0, 0}};
 static const char symbols[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-+/.<>%:";
 static const char* const mhz[] = {"315.00", "433.92", "868.35"};
-static const char* const names[] = {"WATCH", "SCOPE", "DNA", "IR PULSE", "HISTORY", "MEMORY"};
+static const char* const names[] = {"WATCH", "GHOST",    "TIMELINE", "COMPARE", "SCOPE",
+                                    "DNA",   "IR PULSE", "HISTORY",  "MEMORY"};
 
 static void box(uint8_t* f, int x, int y, int w, int h) {
     for(int j = y; j < y + h && j < 64; ++j)
@@ -46,6 +47,115 @@ static void ghost(uint8_t* f, int x, int y, int scale, bool awake) {
         box(f, x + i * scale, y + 6 * scale, 3 * scale, (awake ? 4 : 1) * scale);
 }
 
+static void age(char* out, size_t size, uint32_t ms) {
+    unsigned long seconds = ms / 1000;
+    if(seconds < 60)
+        snprintf(out, size, "%luS", seconds);
+    else if(seconds < 3600)
+        snprintf(out, size, "%luM", seconds / 60);
+    else
+        snprintf(out, size, "%luH", seconds / 3600);
+}
+
+static void scene(const Phantom* p, uint8_t* f) {
+    bool active = p->ir_active && !p->ir_busy;
+    bool missing = false;
+    int strongest = -1;
+    for(int i = 0; i < Bands; ++i) {
+        const Band* b = &p->band[i];
+        if(b->missing || !b->used)
+            missing = true;
+        else if(b->active) {
+            active = true;
+            if(strongest < 0 ||
+               b->last - b->floor > p->band[strongest].last - p->band[strongest].floor)
+                strongest = i;
+        }
+    }
+    const Event* e = &p->events[0];
+    uint32_t elapsed = p->elapsed_ms - e->at_ms;
+    bool recent = p->nevents && elapsed < 1800;
+    int bob = (int)(p->tick / 4 % 6);
+    if(bob > 3) bob = 6 - bob;
+    ghost(f, 7, 15 + bob, 2, active || recent);
+    if(active || recent) {
+        for(int i = 0; i < 3; ++i) {
+            box(f, 41 + i, 19 - i, 1, 1);
+            box(f, 3 - i, 19 - i, 1, 1);
+        }
+        box(f, 41, 25, 4, 1);
+        box(f, 1, 25, 4, 1);
+    }
+    char s[32];
+    const char* status = active                  ? "ACTIVE"
+                         : recent                ? "RECENT"
+                         : p->rf_error           ? "RF OFF"
+                         : !phantom_ready(p)     ? "LEARNING"
+                         : missing || p->ir_busy ? "PARTIAL"
+                                                 : "QUIET";
+    label(f, 51, 15, status);
+    if(active || recent) box(f, 48, 13, 78, 11);
+    if(active && strongest >= 0) {
+        const Band* b = &p->band[strongest];
+        label(f, 51, 29, mhz[strongest]);
+        snprintf(s, sizeof(s), "%+d DB%s", b->last - b->floor, p->ir_active ? " +IR" : "");
+    } else if(active) {
+        label(f, 51, 29, "INFRARED");
+        snprintf(s, sizeof(s), "IR BURST");
+    } else if(p->nevents) {
+        label(f, 51, 29, e->source == Bands ? "LAST IR" : mhz[e->source]);
+        char when[12];
+        age(when, sizeof(when), elapsed);
+        snprintf(s, sizeof(s), "%s AGO", when);
+    } else {
+        label(f, 51, 29, "NO EVENTS");
+        snprintf(s, sizeof(s), "%s", p->ir_busy ? "IR OFF" : "IR READY");
+    }
+    label(f, 51, 41, s);
+}
+
+static void timeline(const Phantom* p, uint8_t* f) {
+    static const char* const lanes[] = {"315", "433", "868", "IR"};
+    for(int i = 0; i <= Bands; ++i) {
+        int y = 13 + i * 10;
+        label(f, 2, y, lanes[i]);
+        box(f, 24, y, 1, 7);
+        for(int j = 0; j < Columns; ++j) {
+            int x = 28 + j * 2;
+            if(p->high[j] & (1u << i))
+                box(f, x, y, 2, 7);
+            else if(p->valid[j] & (1u << i))
+                box(f, x, y + 3, 1, 1);
+        }
+    }
+    box(f, 126, 13, 1, 37);
+}
+
+static void compare(const Phantom* p, uint8_t* f) {
+    char s[32];
+    for(int i = 0; i < Bands; ++i) {
+        const Band* b = &p->band[i];
+        int y = 15 + i * 13, delta;
+        label(f, 2, y, mhz[i]);
+        if(phantom_change(b, &delta)) {
+            int width = delta < -21 ? -21 : delta > 21 ? 21 : delta;
+            box(f, 64, y, 1, 7);
+            if(width) box(f, width < 0 ? 64 + width : 65, y + 1, width < 0 ? -width : width, 5);
+            snprintf(s, sizeof(s), "%+4d", delta);
+            label(f, 91, y, s);
+            if(delta >= TriggerDb) box(f, 89, y - 2, 28, 11);
+        } else {
+            if(b->missing)
+                snprintf(s, sizeof(s), "NO SAMPLE");
+            else if(b->count < Learn)
+                snprintf(s, sizeof(s), "LEARNING");
+            else
+                snprintf(s, sizeof(s), "WAIT %u/%u", (unsigned)b->recent, Window);
+            label(f, 47, y, s);
+        }
+    }
+}
+
 static void watch(const Phantom* p, uint8_t* f) {
     char buf[24];
     for(int i = 0; i < Bands; ++i) {
@@ -53,20 +163,21 @@ static void watch(const Phantom* p, uint8_t* f) {
         int y = 15 + i * 13;
         if(i == p->selected) label(f, 0, y, ">");
         label(f, 7, y, mhz[i]);
-        if(b->used)
+        if(b->used && !b->missing)
             snprintf(buf, sizeof(buf), "%4d", b->last);
         else
             snprintf(buf, sizeof(buf), "  --");
         label(f, 46, y, buf);
-        int n =
-            b->count < Learn ? 8 * b->count / Learn : (b->used ? (b->last - b->floor + 4) / 4 : 0);
+        int n = b->missing         ? 0
+                : b->count < Learn ? 8 * b->count / Learn
+                                   : (b->used ? (b->last - b->floor + 4) / 4 : 0);
         for(int j = 0; j < 8; ++j) {
             int h = j < n ? 2 + j : 1;
             box(f, 74 + 4 * j, y + 7 - h, 3, h);
         }
-        if(b->active) box(f, 6, y - 2, 65, 11);
+        if(b->active && !b->missing) box(f, 6, y - 2, 65, 11);
     }
-    bool alert = p->nevents && p->tick - p->events[0].tick < 16;
+    bool alert = p->nevents && p->elapsed_ms - p->events[0].at_ms < 1800;
     ghost(f, 109, alert ? 16 : 19, 1, alert);
     label(f, 111, 41, p->ir_busy ? "--" : "IR");
     if(p->ir_active) box(f, 108, 39, 18, 11);
@@ -78,7 +189,7 @@ static void trace(uint8_t* f, const Phantom* p, bool ir) {
     if(ir)
         snprintf(s, sizeof(s), "EDGE %lu RUN %lu", (unsigned long)p->edges,
                  (unsigned long)p->ir_bursts);
-    else if(b->used)
+    else if(b->used && !b->missing)
         snprintf(s, sizeof(s), "%s MHZ %d DBM", mhz[p->selected], b->last);
     else
         snprintf(s, sizeof(s), "%s MHZ -- DBM", mhz[p->selected]);
@@ -91,7 +202,7 @@ static void trace(uint8_t* f, const Phantom* p, bool ir) {
     }
     if(!ir && b->count == Learn)
         for(int i = 0; i < 120; i += 4)
-            box(f, 5 + i, 36, 1, 1);
+            box(f, 5 + i, 50 - TriggerDb - 2, 1, 1);
 }
 
 void phantom_render(const Phantom* p, uint8_t f[Frame]) {
@@ -112,12 +223,21 @@ void phantom_render(const Phantom* p, uint8_t f[Frame]) {
     box(f, 0, 0, 128, 11);
     const Band* b = &p->band[p->selected];
     const char* footer = p->paused ? "OK RESUME" : "OK PAUSE   BACK EXIT";
-    if(p->rf_error && (p->page <= Dna || p->page == Memory)) {
+    if(p->rf_error &&
+       (p->page != Ghost && p->page != Timeline && p->page != Pulse && p->page != History)) {
         label(f, 5, 23, "RADIO UNAVAILABLE");
         label(f, 5, 36, "TRY IR PULSE");
     } else if(p->page == Watch) {
         watch(p, f);
         if(!phantom_ready(p) && !p->paused) footer = "LEARNING   BACK EXIT";
+    } else if(p->page == Ghost) {
+        scene(p, f);
+    } else if(p->page == Timeline) {
+        timeline(p, f);
+        if(!p->paused) footer = "48 SWEEPS    OK HOLD";
+    } else if(p->page == Compare) {
+        compare(p, f);
+        if(!p->paused) footer = "MEDIAN DB    OK HOLD";
     } else if(p->page == Scope || p->page == Pulse) {
         if(p->page == Pulse && p->ir_busy)
             label(f, 13, 30, "IR RECEIVER BUSY");
@@ -127,7 +247,9 @@ void phantom_render(const Phantom* p, uint8_t f[Frame]) {
     } else if(p->page == Dna) {
         snprintf(s, sizeof(s), "%s MHZ", mhz[p->selected]);
         label(f, 3, 14, s);
-        if(b->count == Learn && b->used) {
+        if(b->missing)
+            label(f, 3, 31, "NO SAMPLE");
+        else if(b->count == Learn && b->used) {
             snprintf(s, sizeof(s), "BASE %d  PEAK %d", b->floor, b->peak);
             label(f, 3, 24, s);
             snprintf(s, sizeof(s), "RISE %+d DB", b->last - b->floor);
@@ -149,8 +271,8 @@ void phantom_render(const Phantom* p, uint8_t f[Frame]) {
             else
                 snprintf(s, sizeof(s), "%s +%d DB", mhz[e->source], e->rise);
             label(f, 3, 16 + i * 13, s);
-            snprintf(s, sizeof(s), "%02u", (unsigned)(i + p->offset + 1));
-            label(f, 111, 16 + i * 13, s);
+            age(s, sizeof(s), p->elapsed_ms - e->at_ms);
+            label(f, 127 - (int)strlen(s) * 6, 16 + i * 13, s);
         }
         if(!p->paused) footer = "UP/DOWN LOG  OK HOLD";
     } else {
