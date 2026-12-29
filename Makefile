@@ -1,6 +1,6 @@
 CC ?= cc
 FLAGS = -Isrc -std=c11 -Wall -Wextra -Werror -pedantic
-CORE = src/engine.c src/screen.c
+CORE = src/engine.c src/screen.c src/weather.c
 
 .PHONY: test sanitize demo preview
 .PHONY: test-ir

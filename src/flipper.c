@@ -10,14 +10,18 @@
 #include <gui/gui.h>
 #include <storage/storage.h>
 #include <lib/subghz/devices/cc1101_configs.h>
+#include <nfc/nfc_scanner.h>
+#include <nfc/nfc_device.h>
+#include <lfrfid/lfrfid_worker.h>
 #endif
 #include <stdlib.h>
+#include <string.h>
 
 static const uint32_t centers[Bands] = {315000000, 433920000, 868350000};
 static const char* const slots[] = {APP_DATA_PATH("a.bin"), APP_DATA_PATH("b.bin")};
 static const char* const dex_slots[] = {APP_DATA_PATH("dex_a.bin"), APP_DATA_PATH("dex_b.bin")};
 static const char* const places_slots[] = {APP_DATA_PATH("places_a.bin"), APP_DATA_PATH("places_b.bin")};
-enum { QueueSize = 128 };
+enum { QueueSize = 128, LfCount = LFRFIDProtocolMax - 1 };
 
 typedef struct {
     Phantom model;
@@ -25,10 +29,20 @@ typedef struct {
     FuriMutex* lock;
     uint8_t frame[Frame];
     uint32_t serial, dex_serial, places_serial, edges;
-    uint16_t timings[QueueSize];
+    union {
+        uint16_t timings[QueueSize];
+        const ProtocolBase* lf_protocols[LfCount];
+    };
     uint32_t produced, consumed, last_edge, last_alert;
     InfraredDecoderHandler* decoder;
     NotificationApp* notifications;
+    Nfc* nfc;
+    NfcScanner* scanner;
+    ProtocolDict* dict;
+    LFRFIDWorker* lf;
+    WeatherDecoder weather;
+    uint32_t started_at, protocol_id;
+    bool weather_rx, loaded;
     bool stop, radio, infrared, dropped, decoding, alerted;
 } App;
 
@@ -53,8 +67,6 @@ static void input(InputEvent* e, void* context) {
     App* a = context;
     Key key;
     if(e->key == InputKeyBack && e->type == InputTypePress) {
-        // Exit stays available even if the user has filled the input queue.
-        __atomic_store_n(&a->stop, true, __ATOMIC_RELAXED);
         key = Back;
     } else if(e->key == InputKeyOk && e->type == InputTypeLong) {
         key = HoldOk;
@@ -80,7 +92,8 @@ static void input(InputEvent* e, void* context) {
         }
     } else
         return;
-    furi_message_queue_put(a->keys, &key, 0);
+    if(furi_message_queue_put(a->keys, &key, 0) != FuriStatusOk && key == Back)
+        __atomic_store_n(&a->stop, true, __ATOMIC_RELAXED);
 }
 
 static void edge(void* context, bool level, uint32_t duration) {
@@ -213,9 +226,13 @@ static void tune(const App* a) {
 }
 
 static void start(App* a) {
-    profile(a, false, SaveProfile);
-    profile(a, false, SaveDex);
-    profile(a, false, SavePlaces);
+    if(!a->loaded) {
+        profile(a, false, SaveProfile);
+        profile(a, false, SaveDex);
+        profile(a, false, SavePlaces);
+        a->loaded = true;
+    }
+    a->model.rf_error = false;
     a->notifications = furi_record_open(RECORD_NOTIFICATION);
     a->model.ir_busy = furi_hal_infrared_is_busy();
     if(!a->model.ir_busy) {
@@ -241,12 +258,143 @@ static void stop(App* a) {
         furi_hal_infrared_async_rx_stop();
         furi_hal_infrared_async_rx_set_capture_isr_callback(NULL, NULL);
         if(a->decoder) infrared_free_decoder(a->decoder);
+        a->decoder = NULL;
+        a->infrared = a->decoding = false;
     }
     if(a->radio) {
         furi_hal_subghz_idle();
         furi_hal_subghz_sleep();
+        a->radio = false;
     }
     if(a->notifications) furi_record_close(RECORD_NOTIFICATION);
+    a->notifications = NULL;
+}
+
+// Identify owns one peripheral at a time. Only a protocol index crosses
+// the worker boundary. The application never requests a tag's contents.
+static void on_nfc(NfcScannerEvent event, void* context) {
+    App* a = context;
+    if(event.type == NfcScannerEventTypeDetected && event.data.protocol_num) {
+        unsigned id = event.data.protocols[0];
+        if(id < NfcProtocolNum) __atomic_store_n(&a->protocol_id, id + 1, __ATOMIC_RELEASE);
+    }
+}
+
+static void on_lf(LFRFIDWorkerReadResult status, ProtocolId id, void* context) {
+    App* a = context;
+    if(status == LFRFIDWorkerReadDone && (unsigned)id < LfCount)
+        __atomic_store_n(&a->protocol_id, (unsigned)id + 1, __ATOMIC_RELEASE);
+}
+
+static void weather_edge(bool high, uint32_t duration, void* context) {
+    // The IR receiver is off in this mode. Reuse its bounded SPSC queue.
+    edge(context, high, duration);
+}
+
+static void identify_stop(App* a) {
+    if(a->weather_rx) {
+        furi_hal_subghz_stop_async_rx();
+        furi_hal_subghz_sleep();
+        a->weather_rx = false;
+        memset(&a->weather, 0, sizeof(a->weather));
+        memset(a->timings, 0, sizeof(a->timings));
+    }
+    if(a->scanner) {
+        nfc_scanner_stop(a->scanner);
+        nfc_scanner_free(a->scanner);
+        nfc_free(a->nfc);
+        a->scanner = NULL;
+        a->nfc = NULL;
+    }
+    if(a->lf) {
+        lfrfid_worker_stop(a->lf);
+        lfrfid_worker_stop_thread(a->lf);
+        lfrfid_worker_free(a->lf);
+        protocol_dict_free(a->dict);
+        a->lf = NULL;
+        a->dict = NULL;
+    }
+}
+
+static void identify_start(App* a) {
+    Phantom* p = &a->model;
+    a->protocol_id = 0;
+    if(p->reader != Weather &&
+       (memmgr_get_free_heap() < 32768 || memmgr_heap_get_max_free_block() < 12288)) {
+        p->state = LowRam;
+        return;
+    }
+    if(p->reader == NfcTag) {
+        a->nfc = nfc_alloc();
+        a->scanner = nfc_scanner_alloc(a->nfc);
+        nfc_scanner_start(a->scanner, on_nfc, a);
+    } else if(p->reader == LfTag) {
+        // RM 8b29aaa1's InstaFob destructor does not release the expanded
+        // FuriString buffer. Keep the table alive for the dictionary lifetime.
+        unsigned n = 0;
+        for(unsigned i = 0; i < LFRFIDProtocolMax; ++i)
+            if(i != LFRFIDProtocolInstaFob) a->lf_protocols[n++] = lfrfid_protocols[i];
+        a->dict = protocol_dict_alloc(a->lf_protocols, n);
+        a->lf = lfrfid_worker_alloc(a->dict);
+        lfrfid_worker_start_thread(a->lf);
+        lfrfid_worker_read_start(a->lf, LFRFIDWorkerReadTypeAuto, on_lf, a);
+    } else {
+        if(!furi_hal_subghz_is_frequency_valid(centers[1])) {
+            p->state = Unavailable;
+            return;
+        }
+        a->consumed = a->produced = a->edges = 0;
+        a->dropped = false;
+        furi_hal_subghz_reset();
+        furi_hal_subghz_load_custom_preset(subghz_device_cc1101_preset_ook_270khz_async_regs);
+        furi_hal_subghz_set_frequency_and_path(centers[1]);
+        furi_hal_subghz_start_async_rx(weather_edge, a);
+        a->weather_rx = true;
+    }
+    a->started_at = furi_get_tick();
+}
+
+static bool weather_poll(App* a) {
+    uint32_t head = __atomic_load_n(&a->produced, __ATOMIC_ACQUIRE);
+    uint32_t tail = __atomic_load_n(&a->consumed, __ATOMIC_RELAXED);
+    if(__atomic_exchange_n(&a->dropped, false, __ATOMIC_ACQ_REL)) {
+        tail = head;
+        memset(&a->weather, 0, sizeof(a->weather));
+    }
+    while(tail != head) {
+        uint16_t v = a->timings[tail++ % QueueSize];
+        if(weather_feed(&a->weather, v & 0x8000, v & 0x7fff, &a->model.result)) return true;
+    }
+    __atomic_store_n(&a->consumed, tail, __ATOMIC_RELEASE);
+    return false;
+}
+
+static bool identify_poll(App* a, uint32_t hz) {
+    Phantom* p = &a->model;
+    uint32_t elapsed = (furi_get_tick() - a->started_at) / hz;
+    uint32_t limit = p->reader == Weather ? 90 : 10;
+    uint32_t id = __atomic_load_n(&a->protocol_id, __ATOMIC_ACQUIRE);
+    if(id) {
+        const char* text = a->scanner ? nfc_device_get_protocol_name(id - 1) :
+                                       protocol_dict_get_name(a->dict, id - 1);
+        size_t i = 0;
+        for(; text[i] && i + 1 < sizeof(p->result.name); ++i) {
+            char c = text[i];
+            p->result.name[i] = c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c;
+        }
+        p->result.name[i] = 0;
+        p->state = Found;
+    } else if(a->weather_rx && weather_poll(a)) {
+        p->state = Found;
+    } else if(elapsed >= limit) {
+        p->state = TimedOut;
+    } else {
+        p->seconds = limit - elapsed;
+        return false;
+    }
+    if(p->state == Found) p->reveal = 9;
+    identify_stop(a);
+    return true;
 }
 
 int32_t phantom_zero_app(void* args) {
@@ -279,13 +427,16 @@ int32_t phantom_zero_app(void* args) {
             bool scanning = a->model.page == Waterfall;
             Action action = phantom_key(&a->model, key);
             if(action == Quit) break;
+            if(action == StopLive) stop(a);
+            if(action == IdentifyOn) identify_start(a);
+            if(action == IdentifyOff) identify_stop(a);
             if(action == StartLive) start(a);
-            bool switching = scanning != (a->model.page == Waterfall);
+            bool switching = !a->model.menu && scanning != (a->model.page == Waterfall);
             bool saving = action == SaveProfile || action == SaveDex || action == SavePlaces;
             if(saving) profile(a, true, action);
             if(action == TestAlert) notify(a, Bands);
             if((key == HoldOk && a->model.page == Memory) || paused != a->model.paused ||
-               action == StartLive || action == StartCapture || saving || switching) {
+               action == StartLive || action == StartCapture || action == StopLive || saving || switching) {
                 reads = 0;
                 peak = -126;
                 if(switching || (key == HoldOk && a->model.page == Memory)) tune(a);
@@ -294,6 +445,8 @@ int32_t phantom_zero_app(void* args) {
                 visit_begin = last = furi_get_tick();
             }
         }
+        if(a->model.menu && a->model.state == Listening && !a->model.demo)
+            dirty |= identify_poll(a, hz);
         drain(a, a->model.paused || a->model.page == Waterfall);
         if(furi_get_tick() - last >= interval) {
             bool scanning = a->model.page == Waterfall && !a->model.paused && a->radio;
@@ -311,7 +464,10 @@ int32_t phantom_zero_app(void* args) {
             } else if(++reads == 6) {
                 reads = 0;
                 uint32_t edges = __atomic_exchange_n(&a->edges, 0, __ATOMIC_RELAXED);
-                if(!a->model.menu && !a->model.paused) {
+                if(a->model.menu) {
+                    phantom_idle(&a->model);
+                    dirty = true;
+                } else if(!a->model.paused) {
                     if(a->model.demo)
                         phantom_demo(&a->model);
                     else {
@@ -332,6 +488,7 @@ int32_t phantom_zero_app(void* args) {
         }
         if(dirty) refresh(a, port);
     }
+    identify_stop(a);
     stop(a);
     view_port_enabled_set(port, false);
     gui_remove_view_port(gui, port);

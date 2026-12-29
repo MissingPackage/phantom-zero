@@ -27,7 +27,25 @@ typedef enum {
     History, Places, Memory, Pages
 } Page;
 typedef enum { Left, Right, Up, Down, Ok, HoldOk, Back } Key;
-typedef enum { NoAction, StartLive, SaveProfile, SaveDex, SavePlaces, StartCapture, TestAlert, Quit } Action;
+typedef enum {
+    NoAction, StartLive, SaveProfile, SaveDex, SavePlaces, StartCapture, TestAlert,
+    StopLive, IdentifyOn, IdentifyOff, Quit
+} Action;
+typedef enum { HomeScan, HomeId, HomeDex, HomeLab, HomeSetup, HomeCount } HomeEntry;
+typedef enum { Home, Tools, Identify } Panel;
+typedef enum { Weather, NfcTag, LfTag, Readers } Reader;
+typedef enum { Ready, Listening, Found, TimedOut, LowRam, Unavailable } ReaderState;
+typedef struct {
+    int16_t tenths;
+    uint8_t humidity;
+    char name[21];
+} Discovery;
+typedef struct {
+    uint64_t fast, slow, previous;
+    uint8_t count, format, previous_bits;
+    bool mark;
+} WeatherDecoder;
+bool weather_feed(WeatherDecoder* d, bool high, uint32_t us, Discovery* result);
 typedef enum { Unsaved, Loaded, Saved, SaveFailed } Disk;
 
 typedef struct {
@@ -73,11 +91,15 @@ typedef struct {
     uint32_t tick, edges, ir_bursts, triggers;
     uint8_t next, nevents, ir_quiet, selected, offset, ir_trace[Trace];
     bool menu, demo, paused, ir_busy, rf_error, ir_active;
+    bool started;
+    uint8_t home, panel, tool, reader, state, seconds, anim, reveal;
+    Discovery result;
     Page page;
     Disk disk;
 } Phantom;
 
 void phantom_init(Phantom* p);
+void phantom_idle(Phantom* p);
 Action phantom_key(Phantom* p, Key key);
 void phantom_tick(Phantom* p, int dbm, uint32_t edges);
 void phantom_visit(Phantom* p, int dbm, uint32_t edges, uint32_t elapsed_ms);

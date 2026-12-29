@@ -2,10 +2,21 @@
 
 Record the Flipper model, firmware revision, SDK and exact build of PHANTOM. Keep test results separate from the synthetic demo.
 
+## 0.6 checks
+
+Built for Flipper Zero with RogueMaster RM-420 (28 November 2026, `8b29aaa1`, API 88.27). The installed FAP is 31,968 bytes, SHA-256 `3208f53a7a217f13f423f36864a4663b5aed21c0cde233ee4b5e0f7c91bbeb44`. The host model grew from 936 to 968 bytes. The device reuses the IR timing buffer for weather reception or the LF protocol table. The readers operate one at a time.
+
+- **LF memory regression.** In an [initial build](ram-0.6-lf-before.csv), ten LF starts and stops reduced free heap from 98,512 to 95,920 bytes on the same screen. The InstaFob decoder in this SDK frees its debug string with plain `free`. PHANTOM now excludes that decoder locally. In the [repeat run](ram-0.6-lf.csv), settled samples were 95,832 bytes after cycle one and 95,856 after each of cycles two through ten. The largest free block remained 72,720 bytes. Compare samples within each run. The two runs started with different amounts of free memory.
+- **Reader checks.** On hardware, NFC and LF RFID reached the no-match screen without a tag. Weather reception and manual cancellation were exercised at 433.92 MHz. No known physical tag or weather sensor was available to confirm a positive match. Demo results are synthetic.
+- **Mixed operation.** During [five cycles](ram-0.6-readers.csv) through Scan, Weather, NFC and LF RFID, Home samples stabilized at 95,728 bytes from cycle two through the final return. The lowest observed free heap was 80,272 bytes during NFC. The largest free block returned to 72,720 bytes after each reader. These are point samples.
+- **Exit and relaunch.** After a Demo discovery and exit, Infrared, Sub-GHz, NFC and 125 kHz RFID each launched and closed normally. The stock Sub-GHz app left 19,384 bytes free at its menu. The earlier out-of-memory reboot did not recur in this test.
+- **Host regression tests.** Normal and sanitizer builds passed with 300 simulated launches and 600 Identify sessions covering cancellation, timeouts, simulated tag callbacks and cleanup. Synthetic pulses exercise the three weather formats and invalid inputs. All 14 IR protocol labels passed with the matching firmware encoder and decoder.
+
 ## 0.5 checks
 
 The tested FAP was compiled from RogueMaster `8b29aaa1` for RM-420 (28 November 2026), API 88.27. Size 24,820 bytes, SHA-256 `ee947824d8187c412c5d3eed85b8ed80635edf0567e1947b8742951425c95302`. The host model occupies 936 bytes. The device also allocates the IR decoder and a fixed queue of 128 packed timings. The app stack remains 4096 bytes.
 
+- **30-minute device run.** The [61 live samples](ram-0.5-rm420.csv) ranged from 109,176 to 109,272 bytes free with a 90,264-byte largest block.
 - **Places on device.** Captured A and B at the same spot, held OK and checked the 16-byte SD record. After exit and relaunch the LOADED screen showed the same two triples. The test record was removed afterward.
 - **Display and controls on device.** Checked the live waterfall, freeze and resume, IR Wave waiting state and the LED + vibration test command. USB confirms the app stayed responsive. The physical light and vibration were not independently observed.
 - **Host IR tests.** Run `make test-ir RM_ROOT=../rm` with the matching checkout. The native harness feeds synthetic timings from the firmware encoder into PHANTOM's interrupt queue, drains it on the application thread and checks the firmware decoder's label. Adjacent equal-level intervals merge into one physical interval. All 14 variants matched. These tests do not check optical reception, signal distortion or recognition rates in the field.

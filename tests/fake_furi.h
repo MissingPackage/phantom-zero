@@ -135,12 +135,15 @@ static FuriMessageQueue* furi_message_queue_alloc(unsigned n, unsigned size) {
     assert(n == 12 && size == sizeof(Key));
     return &hw.queue;
 }
-static void furi_message_queue_put(FuriMessageQueue* q, Key* k, unsigned wait) {
+static int furi_message_queue_put(FuriMessageQueue* q, Key* k, unsigned wait) {
     assert(!wait);
     if(q->count < 12)
         q->data[q->count++] = *k;
-    else
+    else {
         ++hw.overflow;
+        return -1;
+    }
+    return FuriStatusOk;
 }
 static int furi_message_queue_get(FuriMessageQueue*, Key*, uint32_t);
 static void furi_message_queue_free(FuriMessageQueue* q) {
@@ -269,4 +272,71 @@ static float furi_hal_subghz_get_rssi(void) {
 static void furi_hal_subghz_sleep(void) {
     assert(!hw.rx && hw.powered);
     hw.powered = false;
+}
+typedef int Nfc, NfcScanner, LFRFIDWorker, ProtocolDict, ProtocolId, LFRFIDWorkerReadResult;
+typedef struct {
+    int type;
+    struct {
+        size_t protocol_num;
+        unsigned* protocols;
+    } data;
+} NfcScannerEvent;
+enum { NfcScannerEventTypeDetected, LFRFIDWorkerReadDone, LFRFIDWorkerReadTypeAuto,
+       NfcProtocolNum = 4, LFRFIDProtocolMax = 5 };
+typedef int ProtocolBase;
+enum { LFRFIDProtocolInstaFob = 3 };
+static int mock_nfc, mock_scanner, mock_dict, mock_lf;
+static const ProtocolBase entries[] = {0, 1, 2, 3, 4};
+static const ProtocolBase* const lfrfid_protocols[] = {
+    &entries[0], &entries[1], &entries[2], &entries[3], &entries[4]};
+static size_t available = 65536;
+static size_t memmgr_get_free_heap(void) { return available; }
+static size_t memmgr_heap_get_max_free_block(void) { return available / 2; }
+static Nfc* nfc_alloc(void) {
+    assert(!mock_lf && !mock_nfc && !hw.powered);
+    mock_nfc = 1;
+    return &mock_nfc;
+}
+static NfcScanner* nfc_scanner_alloc(Nfc* nfc) {
+    assert(*nfc && !mock_scanner);
+    return &mock_scanner;
+}
+static void nfc_scanner_start(NfcScanner* s, void (*cb)(NfcScannerEvent, void*), void* ctx) {
+    assert(!*s && cb && ctx);
+    *s = 1;
+}
+static void nfc_scanner_stop(NfcScanner* s) { assert(*s); *s = 0; }
+static void nfc_scanner_free(NfcScanner* s) { assert(!*s); }
+static void nfc_free(Nfc* n) { assert(*n && !mock_scanner); *n = 0; }
+static const char* nfc_device_get_protocol_name(unsigned id) { assert(id == 1); return "Type A"; }
+static ProtocolDict* protocol_dict_alloc(const ProtocolBase* const* base, int n) {
+    assert(base && n == LFRFIDProtocolMax - 1 && !mock_dict);
+    assert(*base[3] == 4);
+    mock_dict = 1;
+    return &mock_dict;
+}
+static LFRFIDWorker* lfrfid_worker_alloc(ProtocolDict* d) {
+    assert(*d && !mock_nfc && !hw.powered);
+    return &mock_lf;
+}
+static void lfrfid_worker_start_thread(LFRFIDWorker* w) { assert(!*w); *w = 1; }
+static void lfrfid_worker_read_start(LFRFIDWorker* w, int mode, void (*cb)(int,int,void*), void* ctx) {
+    assert(*w == 1 && mode == LFRFIDWorkerReadTypeAuto && cb && ctx);
+    *w = 2;
+}
+static const char* protocol_dict_get_name(ProtocolDict* d, unsigned id) {
+    assert(*d && id == 2);
+    return "Mock LF";
+}
+static void lfrfid_worker_stop(LFRFIDWorker* w) { assert(*w == 2); *w = 1; }
+static void lfrfid_worker_stop_thread(LFRFIDWorker* w) { assert(*w == 1); *w = 0; }
+static void lfrfid_worker_free(LFRFIDWorker* w) { assert(!*w); }
+static void protocol_dict_free(ProtocolDict* d) { assert(*d && !mock_lf); *d = 0; }
+static void furi_hal_subghz_start_async_rx(void (*cb)(bool,uint32_t,void*), void* ctx) {
+    assert(!hw.ir && cb && ctx && !hw.rx);
+    furi_hal_subghz_rx();
+}
+static void furi_hal_subghz_stop_async_rx(void) {
+    assert(hw.rx);
+    furi_hal_subghz_idle();
 }

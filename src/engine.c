@@ -1,7 +1,7 @@
 #include "phantom.h"
 #include <string.h>
 
-_Static_assert(sizeof(Phantom) <= 1024, "Exceeds the 0.5 model RAM budget");
+_Static_assert(sizeof(Phantom) <= 1024, "Exceeds the model RAM budget");
 _Static_assert(Bins <= 16, "Two bits per waterfall bin");
 _Static_assert(Trace >= Learn && Learn >= Window, "Median window too large");
 
@@ -17,15 +17,88 @@ bool phantom_ready(const Phantom* p) {
     return true;
 }
 
-Action phantom_key(Phantom* p, Key key) {
-    if(key == Back) return Quit;
-    if(p->menu) {
-        if(key == Up || key == Down) p->demo = !p->demo;
-        if(key == Ok) {
-            p->menu = false;
-            if(!p->demo) return StartLive;
+static Action launch(Phantom* p, Page page) {
+    p->started = true;
+    p->menu = false;
+    p->page = page;
+    p->paused = false;
+    p->offset = 0;
+    p->bin = p->rows = p->row = 0;
+    p->peak_now = -126;
+    memset(p->patterns, 0, sizeof(p->patterns));
+    return p->demo ? NoAction : StartLive;
+}
+
+static Action menu_key(Phantom* p, Key key) {
+    if(key == Back) {
+        if(p->panel == Home) return Quit;
+        bool stop = p->panel == Identify && p->state == Listening;
+        p->state = Ready;
+        p->panel = Home;
+        return stop ? IdentifyOff : NoAction;
+    }
+    if(p->panel == Identify) {
+        if(p->state == Listening) {
+            if(key != Ok) return NoAction;
+            p->state = Ready;
+            return IdentifyOff;
         }
-    } else if(p->page == Places && key == Ok && p->capture) {
+        if(key == Up || key == Down || key == Left || key == Right) {
+            p->reader = (p->reader + (key == Up || key == Left ? Readers - 1 : 1)) % Readers;
+            p->state = Ready;
+        } else if(key == Ok) {
+            p->result = (Discovery){0};
+            p->seconds = p->reader == Weather ? 90 : 10;
+            p->state = Listening;
+            p->anim = 0;
+            if(!p->demo) return IdentifyOn;
+        }
+    } else if(p->panel == Tools) {
+        if(key == Ok) return launch(p, p->tool);
+        if(key == Up || key == Down)
+            p->tool = (p->tool + (key == Up ? Pages - 1 : 1)) % Pages;
+        if(key == Left || key == Right)
+            p->tool = (p->tool + (key == Left ? Pages - 5 : 5)) % Pages;
+    } else if(key == Up || key == Down) {
+        p->home = (p->home + (key == Up ? HomeCount - 1 : 1)) % HomeCount;
+    } else if((key == Left || key == Right) && !p->started) {
+        p->demo = !p->demo;
+    } else if(key == Ok) {
+        switch(p->home) {
+        case HomeId: p->panel = Identify; p->state = Ready; break;
+        case HomeLab: p->panel = Tools; break;
+        case HomeDex: return launch(p, Dex);
+        case HomeSetup: return launch(p, Alerts);
+        default: return launch(p, Watch);
+        }
+    }
+    return NoAction;
+}
+
+void phantom_idle(Phantom* p) {
+    if(!p->menu) return;
+    ++p->anim;
+    if(p->reveal) --p->reveal;
+    if(p->panel == Identify && p->state == Listening && p->demo && p->anim >= 19) {
+        static const char* const examples[] = {"THERMOPRO TX4", "ISO14443-3A", "EM4100"};
+        strcpy(p->result.name, examples[p->reader]);
+        p->result.tenths = 234;
+        p->result.humidity = 48;
+        p->state = Found;
+        p->reveal = 9;
+    }
+}
+
+Action phantom_key(Phantom* p, Key key) {
+    if(p->menu) return menu_key(p, key);
+    if(key == Back) {
+        p->menu = true;
+        p->capture = p->progress = 0;
+        p->panel = p->home == HomeLab ? Tools : Home;
+        if(p->panel == Tools) p->tool = p->page;
+        return StopLive;
+    }
+    if(p->page == Places && key == Ok && p->capture) {
         p->capture = p->progress = 0;
     } else if(key == Left || key == Right) {
         bool scanning = p->page == Waterfall;
@@ -72,6 +145,7 @@ Action phantom_key(Phantom* p, Key key) {
             uint16_t discoveries = p->discoveries;
             Disk disk = p->dex_disk;
             uint8_t captured = p->captured, alerts = p->alerts;
+            uint8_t home = p->home;
             Disk places_disk = p->places_disk;
             int8_t places[2][Bands];
             memcpy(places, p->places, sizeof(places));
@@ -80,6 +154,8 @@ Action phantom_key(Phantom* p, Key key) {
             p->captured = captured;
             p->places_disk = places_disk;
             p->alerts = alerts;
+            p->home = home;
+            p->started = true;
             p->discoveries = discoveries;
             p->dex_disk = disk;
             p->menu = false;

@@ -17,7 +17,7 @@ static const uint8_t font[][5] = {
     {8, 20, 34, 65, 0},    {0, 65, 34, 20, 8},    {99, 19, 8, 100, 99},  {0, 54, 54, 0, 0}};
 static const char symbols[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-+/.<>%:";
 static const char* const mhz[] = {"315.00", "433.92", "868.35"};
-static const char* const names[] = {"WATCH", "GHOST", "TIMELINE", "COMPARE", "SIGNAL DEX",
+static const char* const names[] = {"SCAN", "GHOST", "TIMELINE", "COMPARE", "SIGNAL DEX",
                                     "RHYTHM", "SCOPE", "DNA", "IR PULSE", "IR WAVE", "WATERFALL",
                                     "ALERTS", "HISTORY", "PLACES", "MEMORY"};
 static const char* const lanes[] = {"315", "433", "868", "IR"};
@@ -244,30 +244,141 @@ static void compare(const Phantom* p, uint8_t* f) {
 }
 
 static void watch(const Phantom* p, uint8_t* f) {
-    char buf[24];
+    char buf[22];
     for(int i = 0; i < Bands; ++i) {
         const Band* b = &p->band[i];
-        int y = 15 + i * 13;
+        int y = 13 + i * 10;
         if(i == p->selected) label(f, 0, y, ">");
-        label(f, 7, y, mhz[i]);
+        label(f, 7, y, lanes[i]);
         if(b->used && !b->missing)
             snprintf(buf, sizeof(buf), "%4d", b->last);
         else
             snprintf(buf, sizeof(buf), "  --");
-        label(f, 46, y, buf);
-        int n = b->missing         ? 0
-                : b->count < Learn ? 8 * b->count / Learn
-                                   : (b->used ? (b->last - b->floor + 4) / 4 : 0);
-        for(int j = 0; j < 8; ++j) {
-            int h = j < n ? 2 + j : 1;
-            box(f, 74 + 4 * j, y + 7 - h, 3, h);
+        label(f, 100, y, buf);
+        for(int j = 0; j < 24; ++j) {
+            int h = j >= 24 - b->used ? (b->trace[Trace - 24 + j] + 110) / 6 : 0;
+            if(h > 7) h = 7;
+            if(h < 1) h = 1;
+            box(f, 29 + 3 * j, y + 7 - h, 2, h);
         }
-        if(b->active && !b->missing) box(f, 6, y - 2, 65, 11);
+        if(b->active && !b->missing) box(f, 100, y - 1, 26, 9);
     }
-    bool alert = p->nevents && p->elapsed_ms - p->events[0].at_ms < 1800;
-    ghost(f, 109, alert ? 16 : 19, 1, alert);
-    label(f, 111, 41, p->ir_busy ? "--" : "IR");
-    if(p->ir_active) box(f, 108, 39, 18, 11);
+    label(f, 7, 43, "IR");
+    label(f, 29, 43, p->ir_busy ? "BUSY" : p->protocol[0] ? p->protocol :
+                     p->ir_active ? "BURST" : "READY");
+    if(p->ir_active) box(f, 4, 42, 21, 9);
+    for(unsigned i = 0; i < 5; ++i)
+        box(f, 111 + i * 3, 43, 2, (i == p->tick % 5) ? 7 : 2);
+}
+
+static void mast(uint8_t* f, const Phantom* p, const char* title) {
+    label(f, 3, 2, title);
+    label(f, 99, 2, p->demo ? "DEMO" : "LIVE");
+    for(int i = 0; i < 4; ++i)
+        box(f, 82 + 3 * i, 8 - 2 * i, 2, 1 + 2 * i);
+    box(f, 0, 0, 128, 11);
+}
+
+static void home(const Phantom* p, uint8_t* f) {
+    static const char* const items[] = {"SCAN", "IDENTIFY", "DEX", "LAB", "CONFIG"};
+    mast(f, p, "PHANTOM 0.6");
+    // Floating hood, cut-out visor, blinking eyes and a moving scan line.
+    unsigned phase = (p->anim / 2) % 8;
+    int y = 15 + (phase < 4 ? phase : 7 - phase);
+    ghost(f, 11, y, 2, false);
+    box(f, 15, y + 9, 24, 10);
+    box(f, 17, y + 12, 6, 2);
+    box(f, 31, y + 12, 6, 2);
+    bool blink = p->anim % 38 < 36;
+    box(f, 18, y + 12, 5, blink ? 4 : 1);
+    box(f, 31, y + 12, 5, blink ? 4 : 1);
+    for(int i = 0; i < 2; ++i) {
+        box(f, 3 + i * 47, 15, 1, 6);
+        box(f, 3 + i * 47, 45, 1, 6);
+        box(f, 4 + i * 41, 15, 5, 1);
+        box(f, 4 + i * 41, 50, 5, 1);
+    }
+    int line = 19 + p->anim % 28;
+    box(f, 5, line, 5, 1);
+    box(f, 44, line, 5, 1);
+    label(f, 4, 55, p->started ? "BK EXIT" : "< MODE >");
+    for(int i = 0; i < HomeCount; ++i) {
+        int top = 14 + i * 10;
+        label(f, 70, top, items[i]);
+        if(i == p->home) {
+            label(f, 60, top, ">");
+            box(f, 56, top - 1, 71, 9);
+        }
+    }
+}
+
+static void tools(const Phantom* p, uint8_t* f) {
+    char s[20];
+    snprintf(s, sizeof(s), "LAB  %02u/%u", (unsigned)p->tool + 1, Pages);
+    mast(f, p, s);
+    for(int i = 0; i < 5; ++i) {
+        int n = p->tool / 5 * 5 + i;
+        int y = 14 + i * 10;
+        snprintf(s, sizeof(s), "%02d / %s", n + 1, names[n]);
+        label(f, 5, y, s);
+        if(n == p->tool) {
+            label(f, 111, y, ">");
+            box(f, 2, y - 1, 117, 9);
+        }
+    }
+    box(f, 123, 13 + 16 * (p->tool / 5), 3, 16);
+}
+
+static void identify(const Phantom* p, uint8_t* f) {
+    static const char* const titles[] = {"SUB-GHZ", "NFC", "LF RFID"};
+    static const char* const hints[] = {"WEATHER / 433.92 MHZ", "TAG / 13.56 MHZ", "TAG / 125 KHZ"};
+    char s[26];
+    mast(f, p, p->state == Found ? "DISCOVERY" : "IDENTIFY");
+    if(p->state == Found) {
+        if(p->reveal) {
+            int cut = p->reveal * 3;
+            ghost(f, 8, 21, 2, true);
+            label(f, 47, 24, "MATCH FOUND");
+            label(f, 47, 39, titles[p->reader]);
+            for(int j = 0; j < 5; ++j)
+                box(f, 48 + j * 12, 51, 9, j * 2 < 10 - p->reveal ? 4 : 1);
+            box(f, 2, 14 + cut, 124, 1);
+            return;
+        }
+        label(f, 4, 16, p->result.name);
+        box(f, 2, 14, 124, 11);
+        if(p->reader == Weather) {
+            int t = p->result.tenths, mag = t < 0 ? -t : t;
+            snprintf(s, sizeof(s), "%s%d.%d C", t < 0 ? "-" : "", mag / 10, mag % 10);
+            label(f, 5, 30, s);
+            if(p->result.humidity <= 100) {
+                snprintf(s, sizeof(s), "RH %u%%", (unsigned)p->result.humidity);
+                label(f, 78, 30, s);
+            }
+        } else {
+            label(f, 5, 30, "PROTOCOL ONLY");
+        }
+        label(f, 5, 42, hints[p->reader]);
+        label(f, 4, 55, "OK AGAIN  BACK HOME");
+        return;
+    }
+    label(f, 3, 15, titles[p->reader]);
+    label(f, 90, 15, p->reader == Weather ? "RX" : "ACTIVE");
+    label(f, 3, 26, hints[p->reader]);
+    if(p->state == Listening) {
+        for(int x = 0; x < 30; ++x)
+            box(f, 4 + x * 4, 40, 2, (x + 30 - p->anim % 30) % 30 < 5 ? 8 : 2);
+        snprintf(s, sizeof(s), "OK STOP   %02u SEC", (unsigned)p->seconds);
+        label(f, 3, 55, s);
+    } else {
+        const char* status = p->state == LowRam ? "LOW MEMORY" :
+                             p->state == TimedOut ? "NO MATCH" :
+                             p->state == Unavailable ? "UNAVAILABLE" :
+                             p->reader == Weather ? "LISTEN ONLY" : "PRESENT YOUR TAG";
+        label(f, 4, 40, status);
+        box(f, 0, 53, 128, 1);
+        label(f, 3, 56, "UP/DOWN     OK START");
+    }
 }
 
 static void trace(uint8_t* f, const Phantom* p, bool ir) {
@@ -350,12 +461,9 @@ void phantom_render(const Phantom* p, uint8_t f[Frame]) {
     char s[36];
     memset(f, 0, Frame);
     if(p->menu) {
-        ghost(f, 7, 9, 2, true);
-        label(f, 48, 5, "P H A N T O M");
-        label(f, 57, 21, "LIVE WATCH");
-        label(f, 57, 35, "DEMO");
-        box(f, 52, p->demo ? 32 : 18, 70, 13);
-        label(f, 4, 55, "OK START   BACK EXIT");
+        if(p->panel == Identify) identify(p, f);
+        else if(p->panel == Tools) tools(p, f);
+        else home(p, f);
         return;
     }
     label(f, 2, 2, names[p->page]);
@@ -363,7 +471,7 @@ void phantom_render(const Phantom* p, uint8_t f[Frame]) {
     label(f, 101, 2, p->paused ? "HOLD" : "<  >");
     box(f, 0, 0, 128, 11);
     const Band* b = &p->band[p->selected];
-    const char* footer = p->paused ? "OK RESUME" : "OK PAUSE   BACK EXIT";
+    const char* footer = p->paused ? "OK RESUME" : "OK PAUSE   BACK MENU";
     if(p->rf_error &&
        (p->page != Ghost && p->page != Timeline && p->page != Pulse && p->page != History &&
         p->page != Dex && p->page != Rhythm && p->page != Wave && p->page != Alerts)) {
@@ -371,7 +479,13 @@ void phantom_render(const Phantom* p, uint8_t f[Frame]) {
         label(f, 5, 36, "TRY IR PULSE");
     } else if(p->page == Watch) {
         watch(p, f);
-        if(!phantom_ready(p) && !p->paused) footer = "LEARNING   BACK EXIT";
+        if(!p->paused) {
+            if(!phantom_ready(p))
+                snprintf(s, sizeof(s), "CAL %02u/31     OK HOLD", (unsigned)p->band[2].count);
+            else
+                snprintf(s, sizeof(s), "EVENTS %lu  OK HOLD", (unsigned long)p->triggers);
+            footer = s;
+        }
     } else if(p->page == Ghost) {
         scene(p, f);
     } else if(p->page == Timeline) {
@@ -465,8 +579,8 @@ void phantom_render(const Phantom* p, uint8_t f[Frame]) {
         }
         label(f, 3, 42, "HOLD OK TO RELEARN");
         footer = p->demo            ? "DEMO  NO SD WRITES"
-                 : phantom_ready(p) ? "OK SAVE    BACK EXIT"
-                                    : "LEARNING   BACK EXIT";
+                 : phantom_ready(p) ? "OK SAVE    BACK MENU"
+                                    : "LEARNING   BACK MENU";
         if(p->paused && !phantom_ready(p)) footer = "RESUME IN WATCH";
     }
     box(f, 0, 53, 128, 1);

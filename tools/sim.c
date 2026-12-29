@@ -4,15 +4,17 @@ static Phantom p;
 
 void reset(void) {
     phantom_init(&p);
+    p.demo = true;
 }
 
 void press(int key) {
-    if(p.menu && key == Ok && !p.demo) phantom_key(&p, Down);
+    if(p.menu && p.panel == Home && (key == Left || key == Right)) return;
     phantom_key(&p, key);
 }
 
 void step(void) {
-    phantom_demo(&p);
+    if(p.menu) phantom_idle(&p);
+    else phantom_demo(&p);
 }
 
 void render(uint8_t* out) {

@@ -84,7 +84,9 @@ static void navigation(void) {
     uint8_t f[Frame];
     for(int i = 0; i < Pages; ++i) {
         assert((int)p.page == i);
-        assert(phantom_key(&p, Back) == Quit);
+        Phantom leaving = p;
+        assert(phantom_key(&leaving, Back) == StopLive && leaving.menu);
+        assert(phantom_key(&leaving, Back) == Quit);
         phantom_render(&p, f);
         if(i == Memory) {
             assert(phantom_key(&p, Ok) == SaveProfile);
@@ -94,14 +96,14 @@ static void navigation(void) {
             phantom_key(&p, Ok);
             Phantom paused = p;
             phantom_tick(&p, -38, 6);
-            assert(!memcmp(&paused, &p, sizeof(p)) && phantom_key(&p, Back) == Quit);
+            assert(!memcmp(&paused, &p, sizeof(p)) && phantom_key(&paused, Back) == StopLive);
             phantom_key(&p, Ok);
         }
         phantom_key(&p, Right);
     }
     assert(p.page == Watch);
     phantom_init(&p);
-    phantom_key(&p, Down);
+    phantom_key(&p, Right);
     assert(phantom_key(&p, Ok) == NoAction && p.demo);
     for(int i = 0; i < 3000; ++i) {
         phantom_demo(&p);
@@ -345,6 +347,84 @@ static void displays(void) {
     assert(phantom_key(&p, HoldOk) == NoAction);
 }
 
+static bool packet(WeatherDecoder* d, Discovery* out, uint64_t bits, int count,
+                   unsigned unit, unsigned sync) {
+    weather_feed(d, false, sync, out);
+    for(int i = count - 1; i >= 0; --i) {
+        weather_feed(d, true, i % 2 ? 470 : 560, out);
+        unsigned gap = unit * (1 + ((bits >> i) & 1));
+        weather_feed(d, false, gap + (i % 3) * 70, out);
+    }
+    weather_feed(d, true, 500, out);
+    return weather_feed(d, false, sync, out);
+}
+
+static void sensors(void) {
+    WeatherDecoder w = {0};
+    Discovery out = {0};
+    uint64_t tx = (9ull << 33) | (234u << 9) | (48u << 1);
+    assert(!packet(&w, &out, tx, 37, 2000, 9000));
+    assert(packet(&w, &out, tx, 37, 2000, 9000));
+    assert(!strcmp(out.name, "THERMOPRO TX4") && out.tenths == 234 && out.humidity == 48);
+    w = (WeatherDecoder){0};
+    uint64_t nexus = (12ull << 28) | ((4096 - 72) << 12) | 0xf00 | 67;
+    assert(!packet(&w, &out, nexus, 36, 1000, 4000));
+    assert(packet(&w, &out, nexus, 36, 1000, 4000));
+    assert(!strcmp(out.name, "NEXUS TH") && out.tenths == -72 && out.humidity == 67);
+    w = (WeatherDecoder){0};
+    uint64_t acu = (12ull << 32) | (155u << 16) | (67u << 8) | (12 + 155 + 67);
+    assert(!packet(&w, &out, acu ^ 1, 40, 1000, 8500));
+    assert(packet(&w, &out, acu, 40, 1000, 8500));
+    assert(!strcmp(out.name, "ACURITE 609TXC") && out.tenths == 155 && out.humidity == 67);
+    assert(!packet(&w, &out, 0, 40, 1000, 8500));
+    assert(!packet(&w, &out, tx, 31, 2000, 9000));
+    assert(!packet(&w, &out, tx, 37, 2000, 9000));
+    assert(!packet(&w, &out, tx | (1u << 9), 37, 2000, 9000));
+    uint32_t noise = 19;
+    for(int i = 0; i < 1000000; ++i) {
+        noise = noise * 1664525u + 1013904223u;
+        assert(!weather_feed(&w, i & 1, (noise >> 16) % 11500, &out));
+    }
+}
+
+static void launcher(void) {
+    Phantom p;
+    uint8_t f[Frame];
+    phantom_init(&p);
+    phantom_key(&p, Down);
+    phantom_key(&p, Ok);
+    assert(p.menu && p.panel == Identify);
+    for(int i = 0; i < Readers; ++i) {
+        assert(p.reader == i && phantom_key(&p, Ok) == IdentifyOn);
+        phantom_key(&p, Down);
+        assert(p.reader == i && p.state == Listening);
+        phantom_render(&p, f);
+        assert(phantom_key(&p, Ok) == IdentifyOff);
+        phantom_key(&p, Down);
+    }
+    phantom_key(&p, Ok);
+    assert(phantom_key(&p, Back) == IdentifyOff && p.panel == Home);
+    phantom_key(&p, Right);
+    phantom_key(&p, Ok);
+    phantom_key(&p, Down);
+    assert(phantom_key(&p, Ok) == NoAction);
+    for(int i = 0; i < 20; ++i) phantom_idle(&p);
+    assert(p.state == Found && !strcmp(p.result.name, "ISO14443-3A"));
+    phantom_key(&p, Back);
+    phantom_key(&p, Down);
+    phantom_key(&p, Down);
+    phantom_key(&p, Ok);
+    assert(p.panel == Tools);
+    phantom_key(&p, Left);
+    assert(p.tool == Waterfall);
+    phantom_key(&p, Ok);
+    assert(!p.menu && p.demo && p.page == Waterfall);
+    phantom_key(&p, Back);
+    assert(p.menu && p.panel == Tools);
+    phantom_key(&p, Back);
+    assert(phantom_key(&p, Back) == Quit);
+}
+
 static void soak(void) {
     Phantom p = calibrated();
     uint8_t f[Frame];
@@ -366,6 +446,8 @@ static void soak(void) {
 }
 
 int main(void) {
+    launcher();
+    sensors();
     displays();
     place_storage();
     places();

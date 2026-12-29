@@ -30,9 +30,11 @@ static int furi_message_queue_get(FuriMessageQueue* q, Key* key, uint32_t wait) 
         if(scenario == MenuExit)
             send(InputKeyBack, InputTypePress);
         else {
-            if(scenario == DemoLoop) send(InputKeyDown, InputTypeShort);
+            if(scenario == DemoLoop) send(InputKeyRight, InputTypeShort);
             send(InputKeyOk, InputTypeShort);
         }
+    } else if(!q->count && p->menu) {
+        send(InputKeyBack, InputTypePress);
     } else if(!q->count && p->tick >= 96) {
         if(!hw.invalid && !p->demo) {
             assert(a->radio && hw.last_hz == centers[p->next]);
@@ -93,7 +95,50 @@ static int furi_message_queue_get(FuriMessageQueue* q, Key* key, uint32_t wait) 
     return -1;
 }
 
+static void identify_test(void) {
+    App app = {0};
+    Phantom* p = &app.model;
+    phantom_init(p);
+    p->panel = Identify;
+    p->reader = NfcTag;
+    available = 12000;
+    identify_start(&app);
+    assert(p->state == LowRam && !mock_scanner);
+    available = 65536;
+    for(unsigned i = 0; i < 100; ++i) {
+        for(unsigned r = 0; r < Readers; ++r) {
+            p->reader = r;
+            hw.now = UINT32_MAX - 100;
+            assert(phantom_key(p, Ok) == IdentifyOn);
+            identify_start(&app);
+            assert(!identify_poll(&app, 1000));
+            if(r == Weather) {
+                assert(app.weather_rx);
+                hw.now += 90000;
+                assert(identify_poll(&app, 1000) && p->state == TimedOut);
+            } else if(r == NfcTag) {
+                unsigned ids[] = {1};
+                on_nfc((NfcScannerEvent){NfcScannerEventTypeDetected, {1, ids}}, &app);
+                assert(identify_poll(&app, 1000) && p->state == Found);
+                assert(!strcmp(p->result.name, "TYPE A"));
+            } else {
+                on_lf(LFRFIDWorkerReadDone, -1, &app);
+                assert(!identify_poll(&app, 1000));
+                on_lf(LFRFIDWorkerReadDone, 2, &app);
+                assert(identify_poll(&app, 1000) && !strcmp(p->result.name, "MOCK LF"));
+            }
+            assert(!hw.powered && !mock_nfc && !mock_lf && !mock_dict);
+            assert(phantom_key(p, Ok) == IdentifyOn);
+            identify_start(&app);
+            assert(phantom_key(p, Ok) == IdentifyOff);
+            identify_stop(&app);
+            assert(!hw.powered && !mock_nfc && !mock_lf && !mock_dict);
+        }
+    }
+}
+
 int main(void) {
+    identify_test();
     App app = {0};
     app.decoder = infrared_alloc_decoder();
     app.produced = app.consumed = UINT32_MAX - 5;

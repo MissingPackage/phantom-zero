@@ -19,7 +19,7 @@ def pixels():
 def preview():
     from PIL import Image
 
-    board = Image.new("RGB", (544, 286), "#171a1c")
+    board = Image.new("RGB", (544, 356), "#171a1c")
     def tile(n):
         screen = Image.frombytes("P", (128, 64), pixels())
         screen.putpalette([255, 166, 56, 35, 23, 16])
@@ -49,7 +49,22 @@ def preview():
         if n == 11:
             sim.press(2)
         tile(n + 1)
-    board.resize((1632, 858), 0).save(ROOT / "docs/screens.png")
+    sim.reset()
+    sim.press(3)
+    sim.press(4)
+    tile(16)
+    sim.press(4)
+    for i in range(30):
+        sim.step()
+        if i == 9:
+            tile(17)
+    tile(18)
+    sim.press(6)
+    sim.press(3)
+    sim.press(3)
+    sim.press(4)
+    tile(19)
+    board.resize((1632, 1068), 0).save(ROOT / "docs/screens.png")
 
 
 def desktop():
@@ -63,7 +78,7 @@ def desktop():
     tk.Label(window, bg="#171a1c", fg="#ffc175",
              text="Arrows   navigate      Enter   OK      R   hold OK      Esc   exit",
              pady=12).pack()
-    keys = {"Left": 0, "Right": 1, "Up": 2, "Down": 3, "Return": 4, "r": 5}
+    keys = {"Left": 0, "Right": 1, "Up": 2, "Down": 3, "Return": 4, "r": 5, "BackSpace": 6}
 
     def key(event):
         if event.keysym == "Escape":
@@ -80,7 +95,6 @@ def desktop():
         display.configure(image=display.image)
         window.after(90, redraw)
 
-    sim.press(4)
     window.bind("<KeyPress>", key)
     redraw()
     window.mainloop()

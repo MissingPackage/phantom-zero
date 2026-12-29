@@ -1,18 +1,40 @@
 # PHANTOM Zero
 
-**See the invisible.** A pocket activity monitor for Flipper Zero. Compare radio energy across three bands, inspect infrared pulses and identify supported IR protocols. No add-on board, SDR or phone required.
+**See the invisible.** A pocket activity monitor for Flipper Zero. Compare radio energy across three bands, inspect infrared pulses and identify supported weather sensors and tag protocols. No add-on board, SDR or phone required.
 
-![PHANTOM menu and fifteen pages rendered by the C engine with demo data](docs/screens.png)
+![PHANTOM launcher, monitoring pages, Identify and Lab rendered by the C engine with demo data](docs/screens.png)
 
-**0.5 · Experimental.** New in this version are saved Places, IR Wave with protocol labels, a 15-frequency Waterfall and optional LED and vibration alerts. The gallery above uses simulated observations. See the [roadmap](docs/roadmap.md) and [hardware results](docs/testing.md).
+**0.6 · Experimental.** A new launcher, rolling signal traces, a Lab index and an Identify screen for weather sensors, NFC and LF RFID. The gallery above uses simulated observations. See the [roadmap](docs/roadmap.md) and [hardware results](docs/testing.md).
 
 ## Try it
 
 1. Copy the matching `phantom_zero.fap` to `SD Card/apps/Tools/` with qFlipper, or [build it](#build).
-2. Open **Apps → Tools → PHANTOM**. Select **Demo** with Down and press OK for a deterministic session with no hardware access or SD profile writes.
-3. For real readings, exit with Back, reopen and choose **Live Watch**. Allow about 9 seconds in a representative environment for the first calibration.
+2. Open **Apps → Tools → PHANTOM**. On the initial home screen Left or Right selects **Live** or **Demo**. Demo uses synthetic data without starting receivers, reading tags or writing profiles. Once a monitoring session has started, exit the app to change modes.
+3. For real readings choose **Live** and press OK on **Scan**. Allow about 9 seconds in a representative environment for the first calibration.
 4. Press Right once to open **Ghost**. Try a button on your own IR remote. Press Right again to find the burst on **Timeline**. Press OK to freeze the display, then OK to resume.
-5. From Watch, go left once to **Memory** and press OK to save the three reference levels. The newest valid profile loads on the next live launch.
+5. From Scan, go left once to **Memory** and press OK to save the three reference levels. The newest valid profile loads on the next live launch.
+
+### Home
+
+| Entry | Function |
+| --- | --- |
+| Scan | Live traces and event count. The marker on the IR row shows sampling activity |
+| Identify | Choose one reader with the arrows and press OK to start. OK cancels. Back stops and returns home |
+| Dex | Jump straight to the pattern collection |
+| Lab | Browse all 15 tools. Up and Down move one row, Left and Right jump five rows |
+| Config | Jump to LED and vibration settings |
+
+### Identify
+
+The three readers run independently of Scan. Returning to the launcher stops the active receiver. The app closes the reader on a match, timeout, cancellation or exit. A result stays on screen until the next action. Demo animates an example for each reader.
+
+- **Sub-GHz** listens at 433.92 MHz for up to 90 seconds. Supported outdoor sensor formats are ThermoPro TX4, Nexus TH and Acurite 609TXC. PHANTOM requires two matching frames for the first two formats and checks the additive checksum for the third. The display shows the family, temperature and humidity when available. Similar devices can share a format. A label does not prove a specific make or model.
+- **NFC** and **LF RFID** actively power the reader field only after OK. Present one of your own tags for up to 10 seconds. PHANTOM displays the first reported NFC protocol or the LF protocol name. The firmware does the detection. PHANTOM does not request, display or save the tag identifier or contents. There is no write, emulation or replay mode.
+- **No match** means no supported result arrived before the deadline. **Low memory** means the reader was not started. The app checks total and contiguous free RAM before opening either tag reader.
+
+On the tested RM-420 build, PHANTOM omits InstaFob from the LF reader list. Repeated reads with that decoder enabled reduced available RAM. See the [measurements](docs/testing.md). This change is local to PHANTOM.
+
+### Monitor controls
 
 | Control | Action |
 | --- | --- |
@@ -25,29 +47,29 @@
 | Hold OK in Places | Save the available measurements, even if only one is complete |
 | Up / Down in IR Wave | Change the time scale |
 | Up / Down in Alerts | Select Off, LED, Vibration or both. Hold OK for a short test in Live |
-| Back | Exit from any page, including pause and calibration |
+| Back | Return to the launcher or Lab index. Back from Home exits |
 
 ### Compare two spots
 
-From Watch press Left twice for Places. Press Up at the first spot and wait about four seconds for A. Move to the second spot, press Down and wait for B. Each column gives the median of 15 fresh peak RSSI readings per band in dBm. The last column shows B minus A in dB. Positive values mean higher received energy at B. Differences of 12 dB or more in either direction are highlighted. Repeat the measurements to check whether the difference persists over time.
+From Scan press Left twice for Places. Press Up at the first spot and wait about four seconds for A. Move to the second spot, press Down and wait for B. Each column gives the median of 15 fresh peak RSSI readings per band in dBm. The last column shows B minus A in dB. Positive values mean higher received energy at B. Differences of 12 dB or more in either direction are highlighted. Repeat the measurements to check whether the difference persists over time.
 
-A missing reading restarts the 45-visit window. Press OK or leave Places to cancel a retake and keep the previous values. Hold OK in Places to save the current A/B pair. The next Live session loads the newest valid pair automatically. Relearning the Watch baseline leaves Places intact. A new measurement only replaces the saved value after you save again.
+A missing reading restarts the 45-visit window. Press OK or leave Places to cancel a retake and keep the previous values. Hold OK in Places to save the current A/B pair. The next Live session loads the newest valid pair automatically. Relearning the Scan baseline leaves Places intact. A new measurement only replaces the saved value after you save again.
 
 ### Recognize an IR remote
 
-Open IR Wave (six Left presses from Watch). Tap a button on your own remote, then press OK to freeze the display. The horizontal axis is time. A high trace represents an infrared mark and a low trace represents a gap. Up and Down cycle between 10, 5 and 2.5 ms per division. The display shows the first 48 intervals of the burst. A plus sign means more intervals arrived. The decoder continues processing beyond the preview. Fine transitions can merge at low zoom.
+Open IR Wave (six Left presses from Scan). Tap a button on your own remote, then press OK to freeze the display. The horizontal axis is time. A high trace represents an infrared mark and a low trace represents a gap. Up and Down cycle between 10, 5 and 2.5 ms per division. The display shows the first 48 intervals of the burst. A plus sign means more intervals arrived. The decoder continues processing beyond the preview. Fine transitions can merge at low zoom.
 
 Live mode uses the firmware IR decoder. The tested variants on RogueMaster are NEC, NECext, NEC42, NEC42ext, Samsung32, RC5, RC5X, RC6, SIRC, SIRC15, SIRC20, Kaseikyo, RCA and Pioneer. UNKNOWN means the decoder has no label yet. IR BUFFER FULL indicates lost timings. PHANTOM discards the incomplete sequence and waits for fresh input. Demo shows a synthetic NEC example.
 
 ### Read the waterfall
 
-Press Left five times from Watch. Each group samples five frequencies around the indicated center, from −600 to +600 kHz in 300 kHz steps. The small tick marks the center. One row takes approximately 225 ms plus overhead. New rows enter at the top. A blank cell indicates no valid reading, sparse dots indicate below −95 dBm, a checkerboard indicates −95 to below −80 dBm and solid pixels indicate −80 dBm or higher. MAX refers to the newest row.
+Press Left five times from Scan. Each group samples five frequencies around the indicated center, from −600 to +600 kHz in 300 kHz steps. The small tick marks the center. One row takes approximately 225 ms plus overhead. New rows enter at the top. A blank cell indicates no valid reading, sparse dots indicate below −95 dBm, a checkerboard indicates −95 to below −80 dBm and solid pixels indicate −80 dBm or higher. MAX refers to the newest row.
 
-Waterfall temporarily takes over the receiver. Ordinary Watch sampling, rhythm tracking, IR decoding and event alerts are suspended on this page. Leaving it restores normal acquisition. Sweeps are sequential, so short events can be missed. The display samples energy at selected frequencies and cannot identify a Sub-GHz protocol.
+Waterfall temporarily takes over the receiver. Ordinary Scan sampling, rhythm tracking, IR decoding and event alerts are suspended on this page. Leaving it restores normal acquisition. Sweeps are sequential, so short events can be missed. The display samples energy at selected frequencies and cannot identify a Sub-GHz protocol.
 
 ### Choose alerts
 
-Press Left four times from Watch. Alerts start off each session and are silent in Demo. LED colors map to 315 MHz (blue), 433.92 MHz (green), 868.35 MHz (red) and IR (magenta). A new event triggers at most one notification every 1.5 seconds across all sources. The test uses the IR color and shares the cooldown. System notification preferences still apply.
+Press Left four times from Scan. Alerts start off each session and are silent in Demo. LED colors map to 315 MHz (blue), 433.92 MHz (green), 868.35 MHz (red) and IR (magenta). A new event triggers at most one notification every 1.5 seconds across all sources. The test uses the IR color and shares the cooldown. System notification preferences still apply.
 
 ### Find the beat
 
@@ -59,7 +81,7 @@ In Demo, go right twice to Timeline. Around the 32-second mark you should see ac
 
 ## Reading the display
 
-- **Watch** shows the most recent peak RSSI in dBm for each band. Bars show learning progress, then change above the reference. An inverted row indicates an active change. A missing value appears as two dashes. The ghost wakes for a new event.
+- **Scan** shows peak RSSI in dBm, a short trace of recent readings, a calibration counter and IR status. Inverted values indicate an active change. A missing value appears as two dashes.
 - **Ghost** wakes for a change and shows the strongest active RF rise. A simultaneous IR indication means the detectors overlapped in time. When the signal fades, the last event and its age remain visible. PARTIAL warns of unavailable readings.
 - **Timeline** keeps the last 48 sweeps, about 13 seconds. A solid mark means at least one observation met the trigger in that lane, a dot means a valid observation below threshold and a gap means no comparable reading. The newest column on the right fills one lane at a time. RF lanes start after calibration. Each IR mark covers up to three edge-count windows.
 - **Compare** subtracts each frozen reference from the median of the last 15 consecutive valid post-calibration visits to that band, about four seconds. Left means lower, right means higher. The bars saturate at 21 dB and the numbers retain the full change. A missing visit restarts that band's window.
@@ -81,7 +103,7 @@ The internal CC1101 rotates through 315.00, 433.92 and 868.35 MHz using the 270 
 
 The first 31 valid visits per band define a median. A rise of at least 12 dB opens an event. Two visits at or below 6 dB above the median rearm it. IR uses six or more edges per window and rearms after two windows with fewer than two edges each. These thresholds are experimental. A change can come from ambient noise or interference. A burst count cannot identify a device or establish distance.
 
-The app is receive-only. It displays the IR protocol name and ignores address and command fields. Earlier baseline and Dex files remain compatible. Under `apps_data/phantom_zero`, the RF profile uses `a.bin` and `b.bin`. The 12 Dex flags use `dex_a.bin` and `dex_b.bin`. Both Places columns are stored together, alternating between `places_a.bin` and `places_b.bin`. Each pair uses two 16-byte records with a sequence number and checksum. The app writes neither event history nor raw IR timings to disk.
+Sub-GHz and IR are receive-only. NFC and LF RFID use active polling in Identify. PHANTOM displays the IR protocol name and ignores address and command fields. Earlier baseline and Dex files remain compatible. Under `apps_data/phantom_zero`, the RF profile uses `a.bin` and `b.bin`. The 12 Dex flags use `dex_a.bin` and `dex_b.bin`. Both Places columns are stored together, alternating between `places_a.bin` and `places_b.bin`. Each pair uses two 16-byte records with a sequence number and checksum. The app writes neither event history nor raw IR timings to disk.
 
 ## Build
 
@@ -127,4 +149,4 @@ make demo       # interactive desktop demo with Python 3 and Tk
 make preview    # regenerate the screen gallery with Python 3 and Pillow
 ```
 
-In the desktop demo, use arrows, Enter, R for hold OK, and Escape to quit. The desktop app always uses synthetic data. See the [device test plan](docs/testing.md) before reporting hardware results.
+In the desktop demo, use arrows, Enter, R for hold OK, Backspace for Back, and Escape to quit. The desktop app always uses synthetic data. See the [device test plan](docs/testing.md) before reporting hardware results.
