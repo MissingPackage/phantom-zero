@@ -19,17 +19,21 @@ def pixels():
 def preview():
     from PIL import Image
 
-    sim.press(4)
-    for _ in range(358):
-        sim.step()
-    sim.press(3)
-    board = Image.new("RGB", (410, 216), "#171a1c")
-    for n in range(9):
+    board = Image.new("RGB", (544, 216), "#171a1c")
+    for n in range(12):
+        if n == 1:
+            sim.press(4)
+            for _ in range(360):
+                sim.step()
+            sim.press(3)
+        elif n > 1:
+            sim.press(1)
+        if n == 5:
+            sim.press(2)  # IR, shared by Signal Dex and Rhythm
         screen = Image.frombytes("P", (128, 64), pixels())
         screen.putpalette([255, 166, 56, 35, 23, 16])
-        board.paste(screen.convert("RGB"), (7 + n % 3 * 134, 6 + n // 3 * 70))
-        sim.press(1)
-    board.resize((1230, 648), 0).save(ROOT / "docs/screens.png")
+        board.paste(screen.convert("RGB"), (7 + n % 4 * 134, 6 + n // 4 * 70))
+    board.resize((1632, 648), 0).save(ROOT / "docs/screens.png")
 
 
 def desktop():

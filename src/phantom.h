@@ -12,15 +12,20 @@ enum {
     Columns = 48,
     Window = 15,
     TriggerDb = 12,
-    RearmDb = 6
+    RearmDb = 6,
+    Sources = Bands + 1,
+    GapLimit = 60000,
+    Seen = 1,
+    Streak = 2,
+    Regular = 4
 };
-typedef enum { Watch, Ghost, Timeline, Compare, Scope, Dna, Pulse, History, Memory, Pages } Page;
+typedef enum { Watch, Ghost, Timeline, Compare, Dex, Rhythm, Scope, Dna, Pulse, History, Memory, Pages } Page;
 typedef enum { Left, Right, Up, Down, Ok, HoldOk, Back } Key;
-typedef enum { NoAction, StartLive, SaveProfile, Quit } Action;
+typedef enum { NoAction, StartLive, SaveProfile, SaveDex, Quit } Action;
 typedef enum { Unsaved, Loaded, Saved, SaveFailed } Disk;
 
 typedef struct {
-    int8_t samples[Learn], floor, last, peak, trace[Trace];
+    int8_t floor, last, peak, trace[Trace];
     uint8_t count, used, quiet, recent;
     bool missing;
     bool active;
@@ -34,10 +39,20 @@ typedef struct {
 } Event;
 
 typedef struct {
+    uint32_t last_ms;
+    uint16_t gap[3];
+    uint8_t onsets, run;
+} Pattern;
+
+typedef struct {
     Band band[Bands];
     Event events[Events];
     // Each column has one validity bit and one activity bit per source.
     uint8_t valid[Columns], high[Columns];
+    Pattern patterns[Sources];
+    uint16_t discoveries;
+    uint8_t lane;
+    Disk dex_disk;
     uint32_t elapsed_ms;
     uint32_t tick, edges, ir_bursts, triggers;
     uint8_t next, nevents, ir_quiet, selected, offset, ir_trace[Trace];
@@ -51,6 +66,9 @@ Action phantom_key(Phantom* p, Key key);
 void phantom_tick(Phantom* p, int dbm, uint32_t edges);
 void phantom_visit(Phantom* p, int dbm, uint32_t edges, uint32_t elapsed_ms);
 bool phantom_change(const Band* band, int* delta);
+uint16_t phantom_period(const Pattern* pattern);
+bool phantom_pack_dex(const Phantom* p, uint32_t serial, uint8_t data[Record]);
+bool phantom_unpack_dex(Phantom* p, uint32_t* serial, const uint8_t data[Record]);
 void phantom_demo(Phantom* p);
 void phantom_render(const Phantom* p, uint8_t frame[Frame]);
 bool phantom_ready(const Phantom* p);

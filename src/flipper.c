@@ -13,13 +13,14 @@
 
 static const uint32_t centers[Bands] = {315000000, 433920000, 868350000};
 static const char* const slots[] = {APP_DATA_PATH("a.bin"), APP_DATA_PATH("b.bin")};
+static const char* const dex_slots[] = {APP_DATA_PATH("dex_a.bin"), APP_DATA_PATH("dex_b.bin")};
 
 typedef struct {
     Phantom model;
     FuriMessageQueue* keys;
     FuriMutex* lock;
     uint8_t frame[Frame];
-    uint32_t serial, edges;
+    uint32_t serial, dex_serial, edges;
     bool stop, radio, infrared;
 } App;
 
@@ -81,28 +82,35 @@ static void edge(void* context, bool level, uint32_t duration) {
     __atomic_fetch_add(&a->edges, 1, __ATOMIC_RELAXED);
 }
 
-static void profile(App* a, bool save) {
+static void profile(App* a, bool save, bool dex) {
+    const char* const* paths = dex ? dex_slots : slots;
+    uint32_t* serial = dex ? &a->dex_serial : &a->serial;
+    Disk* disk = dex ? &a->model.dex_disk : &a->model.disk;
     Storage* storage = furi_record_open(RECORD_STORAGE);
     File* file = storage_file_alloc(storage);
     uint8_t data[Record];
     if(save) {
-        uint32_t next = a->serial + 1;
-        a->model.disk = SaveFailed;
+        uint32_t next = *serial + 1;
+        *disk = SaveFailed;
         storage_common_mkdir(storage, APP_DATA_PATH(""));
-        if(phantom_pack(&a->model, next, data)) {
-            bool ok = storage_file_open(file, slots[next & 1], FSAM_WRITE, FSOM_CREATE_ALWAYS) &&
+        if(dex ? phantom_pack_dex(&a->model, next, data) : phantom_pack(&a->model, next, data)) {
+            bool ok = storage_file_open(file, paths[next & 1], FSAM_WRITE, FSOM_CREATE_ALWAYS) &&
                       storage_file_write(file, data, Record) == Record && storage_file_sync(file);
             if(storage_file_close(file) && ok) {
-                a->serial = next;
-                a->model.disk = Saved;
+                *serial = next;
+                *disk = Saved;
             }
         }
     } else {
         for(int i = 0; i < 2; ++i) {
-            if(storage_file_open(file, slots[i], FSAM_READ, FSOM_OPEN_EXISTING)) {
+            if(storage_file_open(file, paths[i], FSAM_READ, FSOM_OPEN_EXISTING)) {
                 if(storage_file_size(file) == Record &&
-                   storage_file_read(file, data, Record) == Record)
-                    phantom_unpack(&a->model, &a->serial, data);
+                   storage_file_read(file, data, Record) == Record) {
+                    if(dex)
+                        phantom_unpack_dex(&a->model, serial, data);
+                    else
+                        phantom_unpack(&a->model, serial, data);
+                }
             }
             storage_file_close(file);
         }
@@ -119,7 +127,8 @@ static void tune(const App* a) {
 }
 
 static void start(App* a) {
-    profile(a, false);
+    profile(a, false, false);
+    profile(a, false, true);
     a->model.ir_busy = furi_hal_infrared_is_busy();
     if(!a->model.ir_busy) {
         furi_hal_infrared_async_rx_start();
@@ -179,9 +188,10 @@ int32_t phantom_zero_app(void* args) {
             Action action = phantom_key(&a->model, key);
             if(action == Quit) break;
             if(action == StartLive) start(a);
-            if(action == SaveProfile) profile(a, true);
+            bool saving = action == SaveProfile || action == SaveDex;
+            if(saving) profile(a, true, action == SaveDex);
             if((key == HoldOk && a->model.page == Memory) || paused != a->model.paused ||
-               action == StartLive || action == SaveProfile) {
+               action == StartLive || saving) {
                 reads = 0;
                 peak = -126;
                 if(key == HoldOk && a->model.page == Memory) tune(a);

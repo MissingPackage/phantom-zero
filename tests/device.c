@@ -8,6 +8,7 @@ typedef enum {
     Busy,
     BadBand,
     FailedSave,
+    DexSave,
     FullQueue,
     MenuExit,
     Cases
@@ -40,7 +41,15 @@ static int furi_message_queue_get(FuriMessageQueue* q, Key* key, uint32_t wait) 
         assert(p->elapsed_ms == 8640);
         if(scenario == PauseExit && !p->paused)
             send(InputKeyOk, InputTypeShort);
-        else if(scenario == FailedSave && p->page != Memory) {
+        else if(scenario == DexSave && p->page != Dex) {
+            for(int i = 0; i < Dex; ++i)
+                send(InputKeyRight, InputTypeShort);
+            send(InputKeyOk, InputTypeLong);
+        } else if(scenario == DexSave && !a->dex_serial) {
+            assert(p->dex_disk == SaveFailed && hw.writes == 1 && !a->serial);
+            hw.fail_sync = false;
+            send(InputKeyOk, InputTypeLong);
+        } else if(scenario == FailedSave && p->page != Memory) {
             send(InputKeyLeft, InputTypeShort);
             send(InputKeyOk, InputTypeShort);
         } else if(scenario == FailedSave && !a->serial) {
@@ -49,6 +58,7 @@ static int furi_message_queue_get(FuriMessageQueue* q, Key* key, uint32_t wait) 
             send(InputKeyOk, InputTypeShort);
         } else {
             if(scenario == FailedSave) assert(p->disk == Saved && a->serial == 1);
+            if(scenario == DexSave) assert(p->dex_disk == Saved && a->dex_serial == 1);
             if(scenario == FullQueue)
                 for(int i = 0; i < 20; ++i)
                     send(InputKeyRight, InputTypeShort);
@@ -72,7 +82,7 @@ int main(void) {
             hw.now = UINT32_MAX - 37;
             hw.busy = scenario == Busy;
             hw.invalid = scenario == BadBand;
-            hw.fail_sync = scenario == FailedSave;
+            hw.fail_sync = scenario == FailedSave || scenario == DexSave;
             assert(phantom_zero_app(NULL) == 0);
             assert(!hw.ir && !hw.edge && !hw.ir_ctx && !hw.rx && !hw.powered);
             assert(!hw.attached && !hw.locked && !hw.open && !hw.refs[0] && !hw.refs[1]);
@@ -81,7 +91,7 @@ int main(void) {
             if(scenario == DemoLoop || scenario == MenuExit)
                 assert(!hw.closes && !hw.starts);
             else
-                assert(hw.closes == (scenario == FailedSave ? 4u : 2u));
+                assert(hw.closes == (scenario == FailedSave || scenario == DexSave ? 6u : 4u));
         }
     }
     printf("PASS  %d simulated app launches and exits\n", 30 * Cases);

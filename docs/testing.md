@@ -1,6 +1,23 @@
 # Device test plan
 
-Record the Flipper model, firmware revision, SDK and exact build of PHANTOM. Keep test results separate from the synthetic demo. All physical checks are pending.
+Record the Flipper model, firmware revision, SDK and exact build of PHANTOM. Keep test results separate from the synthetic demo.
+
+## 0.3 hardware results
+
+Tested on a Flipper Zero with RogueMaster RM-420, 28 November 2026, commit `8b29aaa1`, API 88.27. The temporary FAP was 18,188 bytes, SHA-256 `6f33d9f8d72aaaaae566055643bdddd723f719cbb0619c8c442d55dd01e418c5`. The installed 0.2 file was left intact.
+
+- Live Watch completed calibration on all three bands. Navigation, lane selection, pause, resume, exit and three further live launches passed.
+- Infrared and Sub-GHz both opened after exit. The previously reported out-of-memory reboot did not recur in this test. Its cause is still unknown.
+- In a separate Demo run on the device, IR produced three 9000 ms intervals and earned BEAT. This checks rendering and timing logic with synthetic input. Real remote cadence, Dex persistence on physical SD and a long soak remain unverified.
+
+| Memory observation | 0.2 | 0.3 |
+| --- | ---: | ---: |
+| C model, host bytes | 712 | 684 |
+| FAP text and read-only sections, bytes | 7725 | 9533 |
+| Requested stack, bytes | 4096 | 4096 |
+| Free heap during Live, bytes, paired samples | 116752 | 114992 |
+
+Use the same app state when comparing heap readings. The desktop and the running app have different memory footprints. During three additional 0.3 cycles, free heap one second after exit was 102592, 102608 and 102600 bytes. After settling it was 103208 bytes, compared with 103184 before the runs. Serial sessions and desktop activity contribute to variation. These are point samples, not peak usage.
 
 ## First hardware check
 
@@ -21,6 +38,6 @@ Start Live Watch, move to Ghost, and try a household IR remote. Exit with Back w
 
 The host suite injects all 128 possible single-bit corruptions into one profile, checks older record fallback logic, tests median robustness with 15 outliers in 31 samples and exercises 3,000 demo ticks. A deterministic stress test runs one million visits with both valid and invalid samples. It checks bounds, missing data and frozen references. Targeted cases cover the timeline, median shifts and elapsed time across a clock wrap.
 
-The device harness runs the real application loop against a single-threaded test double for the firmware APIs. It repeats seven scenarios 30 times, including Back with a full input queue, failed profile sync and retry, IR already busy, an invalid frequency, pause, demo and menu exit. It checks resource lifetimes and receiver shutdown calls. Real interrupt races, physical SD failures, firmware assertions and RF sensitivity require a Flipper.
+The device harness runs the real application loop against a single-threaded test double for the firmware APIs. It repeats eight scenarios 30 times, including Back with a full input queue, failed profile or Dex sync and retry, IR already busy, an invalid frequency, pause, demo and menu exit. It checks resource lifetimes and receiver shutdown calls. Real interrupt races, physical SD failures, firmware assertions and RF sensitivity require a Flipper.
 
 Before changing thresholds, collect independent quiet sessions on multiple days. Reserve entire days for validation. Report events per quiet hour, observed opportunities per band and missed known intervals alongside the actual dwell times. Avoid interpreting the fraction of high visits as a continuous duty cycle.

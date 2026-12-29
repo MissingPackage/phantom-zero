@@ -39,7 +39,7 @@ static const uint8_t subghz_device_cc1101_preset_ook_270khz_async_regs[1] = {0};
 
 static struct {
     int refs[2], port, mutex, file, canvas;
-    bool locked, attached, open, ir, busy, invalid, powered, rx, preset, fail_sync;
+    bool locked, attached, open, ir, busy, invalid, powered, rx, preset, fail_sync, dex_file;
     uint32_t now, reads, last_hz, tunes, starts, closes, writes, frames, overflow, callbacks;
     FuriMessageQueue queue;
     void (*draw)(Canvas*, void*);
@@ -145,6 +145,7 @@ static void storage_common_mkdir(Storage* s, const char* dir) {
 static bool storage_file_open(File* f, const char* path, int mode, int flags) {
     assert(f == &hw.file && !hw.open && path && flags);
     hw.open = true;
+    hw.dex_file = !strncmp(path, "dex_", 4);
     return mode == FSAM_WRITE;
 }
 static bool storage_file_close(File* f) {
@@ -154,7 +155,8 @@ static bool storage_file_close(File* f) {
     return true;
 }
 static int storage_file_write(File* f, const uint8_t* data, int n) {
-    assert(hw.open && f == &hw.file && n == Record && !memcmp(data, "PHZ1", 4));
+    assert(hw.open && f == &hw.file && n == Record &&
+           !memcmp(data, hw.dex_file ? "PHD1" : "PHZ1", 4));
     ++hw.writes;
     return n;
 }

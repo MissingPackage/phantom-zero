@@ -1,6 +1,9 @@
 #include "phantom.h"
 #include <string.h>
 
+_Static_assert(sizeof(Phantom) <= 712, "Exceeds the 0.2 model RAM budget");
+_Static_assert(Trace >= Learn && Learn >= Window, "Median window too large");
+
 void phantom_init(Phantom* p) {
     memset(p, 0, sizeof(*p));
     p->menu = true;
@@ -24,16 +27,25 @@ Action phantom_key(Phantom* p, Key key) {
         p->page = (p->page + (key == Left ? Pages - 1 : 1)) % Pages;
         p->offset = 0;
     } else if(key == Up || key == Down) {
-        if(p->page == History) {
+        if(p->page == Dex || p->page == Rhythm) {
+            p->lane = (p->lane + (key == Up ? Sources - 1 : 1)) % Sources;
+        } else if(p->page == History) {
             if(key == Down && p->offset + 3 < p->nevents) ++p->offset;
             if(key == Up && p->offset) --p->offset;
         } else {
             p->selected = (p->selected + (key == Up ? Bands - 1 : 1)) % Bands;
         }
+    } else if(p->page == Dex && key == HoldOk) {
+        if(!p->demo && p->discoveries && (p->dex_disk == Unsaved || p->dex_disk == SaveFailed))
+            return SaveDex;
     } else if(p->page == Memory) {
         if(key == HoldOk) {
             bool demo = p->demo, busy = p->ir_busy, error = p->rf_error;
+            uint16_t discoveries = p->discoveries;
+            Disk disk = p->dex_disk;
             phantom_init(p);
+            p->discoveries = discoveries;
+            p->dex_disk = disk;
             p->menu = false;
             p->demo = demo;
             p->page = Memory;
@@ -44,8 +56,45 @@ Action phantom_key(Phantom* p, Key key) {
         }
     } else if(key == Ok) {
         p->paused = !p->paused;
+        if(!p->paused) memset(p->patterns, 0, sizeof(p->patterns));
     }
     return NoAction;
+}
+
+// Four onsets, three gaps. All must be within 10% of their mean.
+uint16_t phantom_period(const Pattern* r) {
+    if(r->onsets < 4) return 0;
+    int sum = r->gap[0] + r->gap[1] + r->gap[2];
+    for(unsigned i = 0; i < 3; ++i) {
+        int diff = 3 * r->gap[i] - sum;
+        if(r->gap[i] < 1000 || diff * 10 > sum || diff * 10 < -sum) return 0;
+    }
+    return (sum + 1) / 3;
+}
+
+static void observe(Phantom* p, unsigned source, bool high, bool start) {
+    Pattern* r = &p->patterns[source];
+    if(!high)
+        r->run = 0;
+    else if(r->run < 3)
+        ++r->run;
+    unsigned bits = high ? Seen : 0;
+    if(r->run == 3) bits |= Streak;
+    if(start) {
+        if(r->onsets) {
+            r->gap[0] = r->gap[1];
+            r->gap[1] = r->gap[2];
+            r->gap[2] = p->elapsed_ms - r->last_ms;
+        }
+        r->last_ms = p->elapsed_ms;
+        if(r->onsets < 4) ++r->onsets;
+        if(phantom_period(r)) bits |= Regular;
+    }
+    uint16_t updated = p->discoveries | (bits << (3 * source));
+    if(updated != p->discoveries) {
+        p->discoveries = updated;
+        p->dex_disk = Unsaved;
+    }
 }
 
 static void record(Phantom* p, uint8_t source, int rise) {
@@ -69,6 +118,22 @@ static bool onset(bool* active, uint8_t* quiet, bool high, bool low) {
     return false;
 }
 
+// Reuse the tail of the trace for both medians instead of retaining a
+// second calibration array in every band. Invalid visits never enter it.
+static int median(const Band* b, int n) {
+    int8_t sorted[Learn];
+    for(int i = 0; i < n; ++i) {
+        int j = i;
+        int8_t v = b->trace[Trace - n + i];
+        while(j && sorted[j - 1] > v) {
+            sorted[j] = sorted[j - 1];
+            --j;
+        }
+        sorted[j] = v;
+    }
+    return sorted[n / 2];
+}
+
 static void sample(Phantom* p, int value) {
     Band* b = &p->band[p->next];
     memmove(b->trace, b->trace + 1, Trace - 1);
@@ -76,13 +141,7 @@ static void sample(Phantom* p, int value) {
     if(!b->used || value > b->peak) b->peak = value;
     if(b->used < Trace) ++b->used;
     if(b->count < Learn) {
-        int i = b->count++;
-        while(i && b->samples[i - 1] > value) {
-            b->samples[i] = b->samples[i - 1];
-            --i;
-        }
-        b->samples[i] = value;
-        if(b->count == Learn) b->floor = b->samples[Learn / 2];
+        if(++b->count == Learn) b->floor = median(b, Learn);
         return;
     }
     int rise = value - b->floor;
@@ -91,23 +150,15 @@ static void sample(Phantom* p, int value) {
     if(rise >= TriggerDb) p->high[Columns - 1] |= 1u << p->next;
     ++b->visits;
     if(rise >= TriggerDb) ++b->hits;
-    if(onset(&b->active, &b->quiet, rise >= TriggerDb, rise <= RearmDb)) record(p, p->next, rise);
+    bool start = onset(&b->active, &b->quiet, rise >= TriggerDb, rise <= RearmDb);
+    observe(p, p->next, rise >= TriggerDb, start);
+    if(start) record(p, p->next, rise);
 }
 
 // Compare two disjoint samples. A missing visit breaks the recent window.
 bool phantom_change(const Band* b, int* delta) {
     if(b->recent < Window) return false;
-    int8_t sorted[Window];
-    for(int i = 0; i < Window; ++i) {
-        int j = i;
-        int8_t v = b->trace[Trace - Window + i];
-        while(j && sorted[j - 1] > v) {
-            sorted[j] = sorted[j - 1];
-            --j;
-        }
-        sorted[j] = v;
-    }
-    *delta = sorted[Window / 2] - b->floor;
+    *delta = median(b, Window) - b->floor;
     return true;
 }
 
@@ -119,6 +170,11 @@ void phantom_visit(Phantom* p, int dbm, uint32_t edges, uint32_t elapsed_ms) {
     if(p->paused || p->menu) return;
     ++p->tick;
     p->elapsed_ms += elapsed_ms;
+    for(unsigned i = 0; i < Sources; ++i) {
+        Pattern* r = &p->patterns[i];
+        if(elapsed_ms > GapLimit || (r->onsets && p->elapsed_ms - r->last_ms > GapLimit))
+            memset(r, 0, sizeof(*r));
+    }
     if(!p->next) {
         memmove(p->valid, p->valid + 1, Columns - 1);
         memmove(p->high, p->high + 1, Columns - 1);
@@ -127,18 +183,24 @@ void phantom_visit(Phantom* p, int dbm, uint32_t edges, uint32_t elapsed_ms) {
     Band* b = &p->band[p->next];
     b->missing = p->rf_error || dbm < -125 || dbm > 0;
     if(b->missing) {
+        memset(&p->patterns[p->next], 0, sizeof(Pattern));
         b->recent = 0;
         b->quiet = 0;
     } else
         sample(p, dbm);
     p->next = (p->next + 1) % Bands;
-    if(p->ir_busy) return;
+    if(p->ir_busy) {
+        memset(&p->patterns[Bands], 0, sizeof(Pattern));
+        return;
+    }
     p->valid[Columns - 1] |= 1u << Bands;
     if(edges >= 6) p->high[Columns - 1] |= 1u << Bands;
     p->edges = edges;
     memmove(p->ir_trace, p->ir_trace + 1, Trace - 1);
     p->ir_trace[Trace - 1] = edges > 255 ? 255 : edges;
-    if(onset(&p->ir_active, &p->ir_quiet, edges >= 6, edges < 2)) {
+    bool start = onset(&p->ir_active, &p->ir_quiet, edges >= 6, edges < 2);
+    observe(p, Bands, edges >= 6, start);
+    if(start) {
         ++p->ir_bursts;
         record(p, Bands, 0);
     }
@@ -164,30 +226,58 @@ static uint16_t checksum(const uint8_t* data) {
     return crc;
 }
 
-bool phantom_pack(const Phantom* p, uint32_t serial, uint8_t data[Record]) {
-    if(!phantom_ready(p) || p->demo) return false;
-    memset(data, 0, Record);
-    memcpy(data, "PHZ1", 4);
+static void seal(uint8_t data[Record], uint32_t serial, const char* magic) {
+    memcpy(data, magic, 4);
     for(int i = 0; i < 4; ++i)
         data[4 + i] = serial >> (8 * i);
-    for(int i = 0; i < Bands; ++i)
-        data[8 + i] = -p->band[i].floor;
     uint16_t crc = checksum(data);
     data[14] = crc;
     data[15] = crc >> 8;
+}
+
+bool phantom_pack(const Phantom* p, uint32_t serial, uint8_t data[Record]) {
+    if(!phantom_ready(p) || p->demo) return false;
+    memset(data, 0, Record);
+    for(int i = 0; i < Bands; ++i)
+        data[8 + i] = -p->band[i].floor;
+    seal(data, serial, "PHZ1");
+    return true;
+}
+
+bool phantom_pack_dex(const Phantom* p, uint32_t serial, uint8_t data[Record]) {
+    if(!p->discoveries || p->demo) return false;
+    memset(data, 0, Record);
+    data[8] = p->discoveries;
+    data[9] = p->discoveries >> 8;
+    seal(data, serial, "PHD1");
+    return true;
+}
+
+static bool accept_record(const uint8_t data[Record], const char* magic, Disk disk, uint32_t* serial) {
+    if(memcmp(data, magic, 4) || checksum(data) != (data[14] | data[15] << 8))
+        return false;
+    uint32_t version = 0;
+    for(int i = 3; i >= 0; --i)
+        version = (version << 8) | data[4 + i];
+    if(disk == Loaded && (version - *serial) >= 0x80000000u) return false;
+    *serial = version;
+    return true;
+}
+
+bool phantom_unpack_dex(Phantom* p, uint32_t* serial, const uint8_t data[Record]) {
+    uint16_t bits = data[8] | (data[9] << 8);
+    if(p->demo || !bits || bits >= (1u << (Sources * 3)) ||
+       !accept_record(data, "PHD1", p->dex_disk, serial))
+        return false;
+    p->discoveries = bits;
+    p->dex_disk = Loaded;
     return true;
 }
 
 bool phantom_unpack(Phantom* p, uint32_t* serial, const uint8_t data[Record]) {
-    if(p->demo || memcmp(data, "PHZ1", 4) || checksum(data) != (data[14] | data[15] << 8))
-        return false;
     for(int i = 0; i < Bands; ++i)
         if(data[8 + i] > 125) return false;
-    uint32_t version = 0;
-    for(int i = 3; i >= 0; --i)
-        version = (version << 8) | data[4 + i];
-    if(p->disk == Loaded && (version - *serial) >= 0x80000000u) return false;
-    *serial = version;
+    if(p->demo || !accept_record(data, "PHZ1", p->disk, serial)) return false;
     for(int i = 0; i < Bands; ++i) {
         p->band[i].count = Learn;
         p->band[i].floor = -data[8 + i];

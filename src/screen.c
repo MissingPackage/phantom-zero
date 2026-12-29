@@ -17,8 +17,9 @@ static const uint8_t font[][5] = {
     {8, 20, 34, 65, 0},    {0, 65, 34, 20, 8},    {99, 19, 8, 100, 99},  {0, 54, 54, 0, 0}};
 static const char symbols[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-+/.<>%:";
 static const char* const mhz[] = {"315.00", "433.92", "868.35"};
-static const char* const names[] = {"WATCH", "GHOST",    "TIMELINE", "COMPARE", "SCOPE",
-                                    "DNA",   "IR PULSE", "HISTORY",  "MEMORY"};
+static const char* const names[] = {"WATCH", "GHOST", "TIMELINE", "COMPARE", "SIGNAL DEX",
+                                    "RHYTHM", "SCOPE", "DNA", "IR PULSE", "HISTORY", "MEMORY"};
+static const char* const lanes[] = {"315", "433", "868", "IR"};
 
 static void box(uint8_t* f, int x, int y, int w, int h) {
     for(int j = y; j < y + h && j < 64; ++j)
@@ -115,7 +116,6 @@ static void scene(const Phantom* p, uint8_t* f) {
 }
 
 static void timeline(const Phantom* p, uint8_t* f) {
-    static const char* const lanes[] = {"315", "433", "868", "IR"};
     for(int i = 0; i <= Bands; ++i) {
         int y = 13 + i * 10;
         label(f, 2, y, lanes[i]);
@@ -129,6 +129,65 @@ static void timeline(const Phantom* p, uint8_t* f) {
         }
     }
     box(f, 126, 13, 1, 37);
+}
+
+static void dex(const Phantom* p, uint8_t* f, char* footer, size_t size) {
+    static const char* const rows[] = {"SEEN", "RUN", "BEAT"};
+    unsigned total = 0;
+    for(int row = 0; row < 3; ++row)
+        label(f, 2, 23 + row * 10, rows[row]);
+    for(int i = 0; i < Sources; ++i) {
+        int x = 33 + i * 24;
+        label(f, x, 13, lanes[i]);
+        if(i == p->lane) box(f, x - 2, 12, 21, 9);
+        for(int j = 0; j < 3; ++j) {
+            int y = 23 + j * 10;
+            bool earned = p->discoveries & (1u << (3 * i + j));
+            if(earned) ++total;
+            box(f, x + 3, y, 11, 7);
+            if(!earned) box(f, x + 4, y + 1, 9, 5);
+        }
+    }
+    const char* hint = p->demo                       ? "DEMO ONLY"
+                       : p->dex_disk == SaveFailed  ? "HOLD OK RETRY"
+                       : p->dex_disk == Saved       ? "SAVED"
+                       : p->dex_disk == Loaded      ? "RESTORED"
+                       : total                      ? "HOLD OK SAVE"
+                                                    : "UP/DOWN LANE";
+    snprintf(footer, size, "%u/12  %s", total, hint);
+}
+
+static void rhythm(const Phantom* p, uint8_t* f) {
+    const Pattern* r = &p->patterns[p->lane];
+    char s[24];
+    label(f, 2, 14, p->lane == Bands ? "IR" : mhz[p->lane]);
+    bool off = p->lane == Bands ? p->ir_busy : p->rf_error;
+    uint16_t period = phantom_period(r);
+    if(off)
+        snprintf(s, sizeof(s), "UNAVAILABLE");
+    else if(r->onsets < 4)
+        snprintf(s, sizeof(s), "%u/4 ONSETS", (unsigned)r->onsets);
+    else if(period)
+        snprintf(s, sizeof(s), "MEAN %u MS", (unsigned)period);
+    else
+        snprintf(s, sizeof(s), "IRREGULAR");
+    label(f, 48, 14, s);
+    if(period) box(f, 46, 12, 81, 11);
+    unsigned max = 1;
+    for(int i = 0; i < 3; ++i)
+        if(r->gap[i] > max) max = r->gap[i];
+    for(int i = 0; i < 3; ++i) {
+        int y = 25 + i * 9;
+        label(f, 2, y, i == 0 ? "1" : i == 1 ? "2" : "3");
+        if(r->onsets > 3 - i) {
+            unsigned ms = r->gap[i];
+            box(f, 13, y + 1, 1 + 60 * ms / max, 5);
+            snprintf(s, sizeof(s), "%5u MS", ms);
+            label(f, 78, y, s);
+        } else {
+            label(f, 78, y, "   -- MS");
+        }
+    }
 }
 
 static void compare(const Phantom* p, uint8_t* f) {
@@ -224,7 +283,8 @@ void phantom_render(const Phantom* p, uint8_t f[Frame]) {
     const Band* b = &p->band[p->selected];
     const char* footer = p->paused ? "OK RESUME" : "OK PAUSE   BACK EXIT";
     if(p->rf_error &&
-       (p->page != Ghost && p->page != Timeline && p->page != Pulse && p->page != History)) {
+       (p->page != Ghost && p->page != Timeline && p->page != Pulse && p->page != History &&
+        p->page != Dex && p->page != Rhythm)) {
         label(f, 5, 23, "RADIO UNAVAILABLE");
         label(f, 5, 36, "TRY IR PULSE");
     } else if(p->page == Watch) {
@@ -238,6 +298,12 @@ void phantom_render(const Phantom* p, uint8_t f[Frame]) {
     } else if(p->page == Compare) {
         compare(p, f);
         if(!p->paused) footer = "MEDIAN DB    OK HOLD";
+    } else if(p->page == Dex) {
+        dex(p, f, s, sizeof(s));
+        footer = s;
+    } else if(p->page == Rhythm) {
+        rhythm(p, f);
+        if(!p->paused) footer = "UP/DOWN LANE  OK HOLD";
     } else if(p->page == Scope || p->page == Pulse) {
         if(p->page == Pulse && p->ir_busy)
             label(f, 13, 30, "IR RECEIVER BUSY");

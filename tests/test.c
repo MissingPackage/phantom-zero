@@ -153,6 +153,78 @@ static void timeline(void) {
     assert(!p.nevents && !p.elapsed_ms && !p.valid[Columns - 1] && p.ir_busy);
 }
 
+static void dex(void) {
+    Phantom p = calibrated();
+    p.page = Dex;
+    assert(!p.discoveries && phantom_key(&p, HoldOk) == NoAction);
+    phantom_key(&p, Up);
+    assert(p.lane == Bands);
+    phantom_key(&p, Right);
+    assert(p.page == Rhythm && p.lane == Bands);
+    phantom_key(&p, Down);
+    assert(!p.lane);
+    p.elapsed_ms = UINT32_MAX - 1100;
+    for(int i = 0; i < 4; ++i) {
+        sweep(&p, -80);
+        sweep(&p, -102);
+        sweep(&p, -102);
+        sweep(&p, -102);
+        if(i < 3) assert(p.discoveries == Seen);
+    }
+    assert(p.discoveries == (Seen | Regular));
+    assert(phantom_period(&p.patterns[0]) == 1080);
+    phantom_key(&p, Ok);
+    assert(phantom_period(&p.patterns[0]) == 1080);
+    phantom_key(&p, Ok);
+    assert(!p.patterns[0].onsets);
+    sweep(&p, -75);
+    sweep(&p, -75);
+    sweep(&p, -126);
+    sweep(&p, -75);
+    assert(!(p.discoveries & Streak));
+    sweep(&p, -75);
+    sweep(&p, -75);
+    assert(p.discoveries == 7);
+    for(int i = 0; i < 4; ++i) {
+        for(int j = 0; j < 12; ++j)
+            phantom_tick(&p, -102, j < 3 ? 6 : 0);
+    }
+    assert(phantom_period(&p.patterns[Bands]) == 1080);
+    assert(p.discoveries == (7 | (7 << 9)));
+    phantom_visit(&p, -102, 0, GapLimit + 1);
+    assert(!p.patterns[Bands].onsets);
+    Pattern r = {.onsets = 4, .gap = {1800, 2000, 2200}};
+    assert(phantom_period(&r) == 2000);
+    r.gap[2]++;
+    assert(phantom_period(&r) == 0);
+    r = (Pattern){.onsets = 4, .gap = {900, 900, 900}};
+    assert(phantom_period(&r) == 0);
+    p.page = Memory;
+    phantom_key(&p, HoldOk);
+    assert(!p.nevents && p.discoveries == (7 | (7 << 9)));
+    p.page = Dex;
+    assert(phantom_key(&p, HoldOk) == SaveDex);
+    uint8_t old[Record], fresh[Record];
+    assert(phantom_pack_dex(&p, UINT32_MAX, old));
+    p.discoveries |= Seen << 3;
+    assert(phantom_pack_dex(&p, 0, fresh));
+    Phantom q;
+    phantom_init(&q);
+    uint32_t seq = 0;
+    assert(!phantom_unpack(&q, &seq, old));
+    assert(phantom_unpack_dex(&q, &seq, old));
+    for(unsigned i = 0; i < 8 * Record; ++i) {
+        fresh[i / 8] ^= 1u << (i % 8);
+        assert(!phantom_unpack_dex(&q, &seq, fresh));
+        fresh[i / 8] ^= 1u << (i % 8);
+    }
+    assert(phantom_unpack_dex(&q, &seq, fresh));
+    assert(!phantom_unpack_dex(&q, &seq, old));
+    assert(seq == 0 && q.discoveries == p.discoveries && !phantom_ready(&q));
+    q.demo = true;
+    assert(!phantom_pack_dex(&q, 1, old) && !phantom_unpack_dex(&q, &seq, fresh));
+}
+
 static void soak(void) {
     Phantom p = calibrated();
     uint8_t f[Frame];
@@ -174,6 +246,7 @@ static void soak(void) {
 }
 
 int main(void) {
+    dex();
     comparison();
     timeline();
     soak();
@@ -181,6 +254,6 @@ int main(void) {
     storage();
     navigation();
     printf(
-        "PASS  detection, persistence, navigation, timeline, comparison, 1M visits (%zu B model)\n",
+        "PASS  detection, persistence, navigation, timeline, comparison, dex, rhythm, 1M visits (%zu B model)\n",
         sizeof(Phantom));
 }

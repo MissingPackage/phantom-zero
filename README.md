@@ -2,9 +2,9 @@
 
 **See the invisible.** A pocket activity monitor for Flipper Zero. Watch changes in radio energy across three bands while the built-in infrared receiver counts bursts. No add-on board, SDR or phone required.
 
-![Nine PHANTOM screens rendered by the C engine with demo data](docs/screens.png)
+![PHANTOM menu and eleven pages rendered by the C engine with demo data](docs/screens.png)
 
-**0.2 · Experimental.** These are simulator frames. The application builds against the SDKs below. Physical device testing is pending.
+**0.3 · Experimental.** Signal Dex collects patterns across all four inputs. Rhythm shows the three most recent intervals between events on one input. The gallery above uses simulated observations.
 
 ## Try it
 
@@ -16,11 +16,16 @@
 
 | Control | Action |
 | --- | --- |
-| Left / Right | Cycle through nine pages |
-| Up / Down | Select a band, or scroll through History |
+| Left / Right | Cycle through eleven pages |
+| Up / Down | Select a band, choose an RF or IR lane on Dex and Rhythm, or scroll through History |
 | OK | Pause or resume sampling. In Memory, save a complete live profile |
 | Hold OK in Memory | Clear this session and relearn. The previous SD profile remains until you save |
+| Hold OK in Signal Dex | Save new discoveries to the SD card in Live mode |
 | Back | Exit from any page, including pause and calibration |
+
+### Find the beat
+
+Start Demo. Press Right four times to open Signal Dex, then Up once to select IR. Press Right for Rhythm. After about 33 seconds the fourth synthetic IR burst completes three 9000 ms intervals. Go left to see the filled BEAT cell. Live mode measures elapsed sampling time, so real intervals will vary.
 
 ### Try the difference between a spike and a shift
 
@@ -32,6 +37,8 @@ In Demo, go right twice to Timeline. Around the 32-second mark you should see ac
 - **Ghost** wakes for a change and shows the strongest active RF rise. A simultaneous IR indication means the detectors overlapped in time. When the signal fades, the last event and its age remain visible. PARTIAL warns of unavailable readings.
 - **Timeline** keeps the last 48 sweeps, about 13 seconds. A solid mark means at least one observation met the trigger in that lane, a dot means a valid observation below threshold and a gap means no comparable reading. The newest column on the right fills one lane at a time. RF lanes start after calibration. Each IR mark covers up to three edge-count windows.
 - **Compare** subtracts each frozen reference from the median of the last 15 consecutive valid post-calibration visits to that band, about four seconds. Left means lower, right means higher. The bars saturate at 21 dB and the numbers retain the full change. A missing visit restarts that band's window.
+- **Signal Dex** has 12 cells. Each source earns SEEN for a high reading, RUN for three consecutive high visits, and BEAT for four event onsets with regular spacing. Filled cells stay earned through relearning. Hold OK here to save progress before exiting. Demo has its own temporary collection.
+- **Rhythm** shows the last three gaps in milliseconds, newest at the bottom. Bars scale to the longest gap. MEAN appears when all three gaps are 1–60 seconds and each is within 10% of their mean. A missed visit clears that source's pattern. Resuming sampling clears all interval windows. An event sequence expires after 60 seconds without a new onset. Different transmitters can contribute to one pattern, so regularity alone cannot identify a device or protocol.
 - **Scope** shows the last 60 valid visits to the selected frequency. The dotted line marks the trigger level once calibrated.
 - **DNA** gives the frozen median, session peak including calibration, current difference in dB and high visits divided by valid post-calibration visits.
 - **IR Pulse** shows edge counts per window and a running burst count. The graph clips at 25 edges per window.
@@ -44,11 +51,21 @@ The internal CC1101 rotates through 315.00, 433.92 and 868.35 MHz using the 270 
 
 The first 31 valid visits per band define a median. A rise of at least 12 dB opens an event. Two visits at or below 6 dB above the median rearm it. IR uses six or more edges per window and rearms after two windows with fewer than two edges each. These thresholds are experimental. A change can come from ambient noise or interference. A burst count cannot identify a device or establish distance.
 
-The app only measures received energy and IR activity. There is no transmission, payload decoding, replay, NFC or RFID polling. Profiles saved by version 0.1 still work. Only aggregate RF references are persisted in two alternating 16-byte records under `apps_data/phantom_zero`. No raw IR timings, payloads, identifiers or history are written. To remove the profile, delete both `a.bin` and `b.bin` while the app is closed.
+The app only measures received energy and IR activity. There is no transmission, payload decoding, replay, NFC or RFID polling. Profiles saved by 0.1 and 0.2 still work. Under `apps_data/phantom_zero`, the RF profile uses `a.bin` and `b.bin`. The 12 Dex flags use `dex_a.bin` and `dex_b.bin`. Each pair alternates between two 16-byte records with a sequence number and checksum. The app writes neither event history nor raw IR timings to disk.
 
 ## Build
 
-Use Python 3 and [uFBT](https://github.com/flipperdevices/flipperzero-ufbt) in a virtual environment. Install the SDK matching your firmware. The example uses Momentum 012.
+For RogueMaster RM-420 (28 November 2026, API 88.27), use the matching firmware checkout. Run these commands from the PHANTOM repository on Linux.
+
+```sh
+git clone --no-checkout https://github.com/RogueMaster/flipperzero-firmware-wPlugins.git ../rm
+git -C ../rm checkout --detach 8b29aaa1b6f4f5231848155022cb570b9fb4e66c
+mkdir -p ../rm/applications_user/phantom_zero
+cp -r application.fam ghost.png src ../rm/applications_user/phantom_zero/
+(cd ../rm && ./fbt fap_phantom_zero)
+```
+
+For other firmware, use Python 3 and [uFBT](https://github.com/flipperdevices/flipperzero-ufbt) in a virtual environment with its own SDK. This example uses Momentum 012.
 
 ```sh
 python3 -m venv ../phantom-env
@@ -66,7 +83,7 @@ The output is `dist/phantom_zero.fap`. For another target, download its SDK and 
 | Momentum mntm-012 | 87.1 | Passed | Pending |
 | Official 1.5.1 | 88.2 | Passed | Pending |
 
-RogueMaster is unverified. For a different firmware, rebuild with its SDK. Avoid running another radio task alongside PHANTOM.
+The table above covers the older 0.2 release. Avoid running another radio task alongside PHANTOM.
 
 ## Run locally
 
