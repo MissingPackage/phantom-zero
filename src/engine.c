@@ -23,11 +23,20 @@ Action phantom_key(Phantom* p, Key key) {
             p->menu = false;
             if(!p->demo) return StartLive;
         }
+    } else if(p->page == Places && key == Ok && p->capture) {
+        p->capture = p->progress = 0;
     } else if(key == Left || key == Right) {
+        p->capture = p->progress = 0;
         p->page = (p->page + (key == Left ? Pages - 1 : 1)) % Pages;
         p->offset = 0;
     } else if(key == Up || key == Down) {
-        if(p->page == Dex || p->page == Rhythm) {
+        if(p->page == Places) {
+            if(!p->paused && !p->rf_error && !p->capture) {
+                p->capture = key == Up ? 1 : 2;
+                p->progress = 0;
+                return StartCapture;
+            }
+        } else if(p->page == Dex || p->page == Rhythm) {
             p->lane = (p->lane + (key == Up ? Sources - 1 : 1)) % Sources;
         } else if(p->page == History) {
             if(key == Down && p->offset + 3 < p->nevents) ++p->offset;
@@ -188,6 +197,18 @@ void phantom_visit(Phantom* p, int dbm, uint32_t edges, uint32_t elapsed_ms) {
         b->quiet = 0;
     } else
         sample(p, dbm);
+    // Exactly 15 fresh visits per band, even when starting mid-sweep.
+    // Commit all three medians together so a cancelled retake keeps the old values.
+    if(p->capture) {
+        if(b->missing) {
+            p->progress = 0;
+        } else if(++p->progress == Bands * Window) {
+            for(int i = 0; i < Bands; ++i)
+                p->places[p->capture - 1][i] = median(&p->band[i], Window);
+            p->captured |= p->capture;
+            p->capture = p->progress = 0;
+        }
+    }
     p->next = (p->next + 1) % Bands;
     if(p->ir_busy) {
         memset(&p->patterns[Bands], 0, sizeof(Pattern));

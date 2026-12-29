@@ -225,6 +225,41 @@ static void dex(void) {
     assert(!phantom_pack_dex(&q, 1, old) && !phantom_unpack_dex(&q, &seq, fresh));
 }
 
+static void places(void) {
+    Phantom p = calibrated();
+    phantom_tick(&p, -45, 0); // Start a capture in the middle of a sweep.
+    phantom_key(&p, Left);
+    phantom_key(&p, Left);
+    assert(p.page == Places && phantom_key(&p, Up) == StartCapture);
+    for(int i = 0; i < Bands * Window - 1; ++i)
+        phantom_tick(&p, -35, 0);
+    assert(!p.captured && p.progress == 44);
+    phantom_tick(&p, -126, 0);
+    assert(!p.progress && !p.captured && p.capture == 1);
+    for(int i = 0; i < Bands * Window; ++i)
+        phantom_tick(&p, i < 7 * Bands ? -50 : -100 + p.next, 0);
+    assert(p.captured == 1 && !p.capture);
+    assert(phantom_key(&p, Down) == StartCapture);
+    for(int i = 0; i < Bands * Window; ++i)
+        phantom_tick(&p, -102 + 7 * p.next, 0);
+    assert(p.captured == 3 && !p.capture);
+    for(int i = 0; i < Bands; ++i) {
+        assert(p.places[0][i] == -100 + i);
+        assert(p.places[1][i] == -102 + 7 * i);
+    }
+    assert(p.band[0].floor == -102 && p.band[1].floor == -94 && p.band[2].floor == -87);
+    phantom_key(&p, Up);
+    phantom_tick(&p, -65, 0);
+    phantom_key(&p, Ok);
+    assert(!p.capture && !p.progress && !p.paused && p.places[0][0] == -100);
+    phantom_key(&p, Ok);
+    assert(phantom_key(&p, Down) == NoAction && !p.capture);
+    phantom_key(&p, Ok);
+    phantom_key(&p, Down);
+    phantom_key(&p, Left);
+    assert(!p.capture && p.captured == 3 && p.places[1][0] == -102);
+}
+
 static void soak(void) {
     Phantom p = calibrated();
     uint8_t f[Frame];
@@ -246,6 +281,7 @@ static void soak(void) {
 }
 
 int main(void) {
+    places();
     dex();
     comparison();
     timeline();
@@ -254,6 +290,6 @@ int main(void) {
     storage();
     navigation();
     printf(
-        "PASS  detection, persistence, navigation, timeline, comparison, dex, rhythm, 1M visits (%zu B model)\n",
+        "PASS  detection, persistence, navigation, timeline, comparison, dex, rhythm, places, 1M visits (%zu B model)\n",
         sizeof(Phantom));
 }

@@ -18,7 +18,7 @@ static const uint8_t font[][5] = {
 static const char symbols[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-+/.<>%:";
 static const char* const mhz[] = {"315.00", "433.92", "868.35"};
 static const char* const names[] = {"WATCH", "GHOST", "TIMELINE", "COMPARE", "SIGNAL DEX",
-                                    "RHYTHM", "SCOPE", "DNA", "IR PULSE", "HISTORY", "MEMORY"};
+                                    "RHYTHM", "SCOPE", "DNA", "IR PULSE", "HISTORY", "PLACES", "MEMORY"};
 static const char* const lanes[] = {"315", "433", "868", "IR"};
 
 static void box(uint8_t* f, int x, int y, int w, int h) {
@@ -190,6 +190,33 @@ static void rhythm(const Phantom* p, uint8_t* f) {
     }
 }
 
+static void places(const Phantom* p, uint8_t* f) {
+    char s[12];
+    label(f, 2, 13, "MHZ");
+    label(f, 39, 13, "A");
+    label(f, 72, 13, "B");
+    label(f, 99, 13, "B-A");
+    for(int i = 0; i < Bands; ++i) {
+        int y = 23 + 10 * i;
+        label(f, 2, y, lanes[i]);
+        for(int j = 0; j < 2; ++j) {
+            if(p->captured & (1u << j))
+                snprintf(s, sizeof(s), "%4d", p->places[j][i]);
+            else
+                snprintf(s, sizeof(s), "  --");
+            label(f, 27 + 33 * j, y, s);
+        }
+        if(p->captured == 3) {
+            int delta = p->places[1][i] - p->places[0][i];
+            snprintf(s, sizeof(s), "%+4d", delta);
+            label(f, 94, y, s);
+            if(delta >= TriggerDb || delta <= -TriggerDb) box(f, 92, y - 1, 28, 9);
+        } else {
+            label(f, 106, y, "--");
+        }
+    }
+}
+
 static void compare(const Phantom* p, uint8_t* f) {
     char s[32];
     for(int i = 0; i < Bands; ++i) {
@@ -304,6 +331,15 @@ void phantom_render(const Phantom* p, uint8_t f[Frame]) {
     } else if(p->page == Rhythm) {
         rhythm(p, f);
         if(!p->paused) footer = "UP/DOWN LANE  OK HOLD";
+    } else if(p->page == Places) {
+        places(p, f);
+        if(p->capture) {
+            snprintf(s, sizeof(s), "%c %2u/%u  OK CANCEL", p->capture == 1 ? 'A' : 'B',
+                     (unsigned)p->progress, Bands * Window);
+            footer = s;
+        } else if(!p->paused) {
+            footer = "UP A  DOWN B   DBM/DB";
+        }
     } else if(p->page == Scope || p->page == Pulse) {
         if(p->page == Pulse && p->ir_busy)
             label(f, 13, 30, "IR RECEIVER BUSY");

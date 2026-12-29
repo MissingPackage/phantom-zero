@@ -2,9 +2,9 @@
 
 **See the invisible.** A pocket activity monitor for Flipper Zero. Watch changes in radio energy across three bands while the built-in infrared receiver counts bursts. No add-on board, SDR or phone required.
 
-![PHANTOM menu and eleven pages rendered by the C engine with demo data](docs/screens.png)
+![Twelve PHANTOM pages rendered by the C engine with demo data](docs/screens.png)
 
-**0.3 · Experimental.** Signal Dex collects patterns across all four inputs. Rhythm shows the three most recent intervals between events on one input. The gallery above uses simulated observations.
+**0.4 · Experimental.** Places compares two short RF measurements without changing the saved baseline. The gallery above uses simulated observations. See the [roadmap](docs/roadmap.md) and [hardware results](docs/testing.md).
 
 ## Try it
 
@@ -16,12 +16,19 @@
 
 | Control | Action |
 | --- | --- |
-| Left / Right | Cycle through eleven pages |
+| Left / Right | Cycle through twelve pages |
 | Up / Down | Select a band, choose an RF or IR lane on Dex and Rhythm, or scroll through History |
 | OK | Pause or resume sampling. In Memory, save a complete live profile |
 | Hold OK in Memory | Clear this session and relearn. The previous SD profile remains until you save |
 | Hold OK in Signal Dex | Save new discoveries to the SD card in Live mode |
+| Up / Down in Places | Measure A / B. OK cancels a measurement in progress |
 | Back | Exit from any page, including pause and calibration |
+
+### Compare two spots
+
+From Watch press Left twice for Places. Press Up at the first spot and wait about four seconds for A. Move to the second spot, press Down and wait for B. Each column gives the median of 15 fresh peak RSSI readings per band in dBm. The last column shows B minus A in dB. Positive values mean higher received energy at B. Differences of 12 dB or more in either direction are highlighted. Repeat the measurements to check whether the difference persists over time.
+
+A missing reading restarts the 45-visit window. Press OK or leave Places to cancel a retake and keep the previous values. The two snapshots stay in RAM until you relearn or exit. They work independently of the calibration and Dex files.
 
 ### Find the beat
 

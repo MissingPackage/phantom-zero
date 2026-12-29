@@ -191,7 +191,7 @@ int32_t phantom_zero_app(void* args) {
             bool saving = action == SaveProfile || action == SaveDex;
             if(saving) profile(a, true, action == SaveDex);
             if((key == HoldOk && a->model.page == Memory) || paused != a->model.paused ||
-               action == StartLive || saving) {
+               action == StartLive || action == StartCapture || saving) {
                 reads = 0;
                 peak = -126;
                 if(key == HoldOk && a->model.page == Memory) tune(a);

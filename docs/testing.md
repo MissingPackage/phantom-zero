@@ -2,6 +2,15 @@
 
 Record the Flipper model, firmware revision, SDK and exact build of PHANTOM. Keep test results separate from the synthetic demo.
 
+## 0.4 hardware results
+
+Installed on a Flipper Zero running RogueMaster RM-420 (28 November 2026, `8b29aaa1`, API 88.27). The 18,936-byte FAP has SHA-256 `d277c8ab3876002c9891fd1111aef111e61dfc99dbec3df7a17947061f858774`.
+
+- Two live captures at the same position returned A = (−95, −91, −100) dBm and B = (−95, −92, −100) dBm. Places displayed (0, −1, 0) dB. Cancelling a retake preserved both columns. This checks repeatability at one spot only.
+- Sampled free heap was 103176 bytes on the desktop, 114296 bytes during Live and 103200 bytes back on the desktop. The 696-byte host model remains within the 712-byte budget. Stack allocation remains 4096 bytes.
+- Infrared and Sub-GHz launched and closed after PHANTOM. The earlier out-of-memory reboot was not reproduced.
+- Host tests passed with and without address and undefined behavior sanitizers, including invalid readings, mid-sweep starts, median outliers, cancelled retakes, a million simulated visits and 240 simulated launches.
+
 ## 0.3 hardware results
 
 Tested on a Flipper Zero with RogueMaster RM-420, 28 November 2026, commit `8b29aaa1`, API 88.27. The temporary FAP was 18,188 bytes, SHA-256 `6f33d9f8d72aaaaae566055643bdddd723f719cbb0619c8c442d55dd01e418c5`. The installed 0.2 file was left intact.

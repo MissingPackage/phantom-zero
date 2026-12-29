@@ -19,9 +19,11 @@ enum {
     Streak = 2,
     Regular = 4
 };
-typedef enum { Watch, Ghost, Timeline, Compare, Dex, Rhythm, Scope, Dna, Pulse, History, Memory, Pages } Page;
+typedef enum {
+    Watch, Ghost, Timeline, Compare, Dex, Rhythm, Scope, Dna, Pulse, History, Places, Memory, Pages
+} Page;
 typedef enum { Left, Right, Up, Down, Ok, HoldOk, Back } Key;
-typedef enum { NoAction, StartLive, SaveProfile, SaveDex, Quit } Action;
+typedef enum { NoAction, StartLive, SaveProfile, SaveDex, StartCapture, Quit } Action;
 typedef enum { Unsaved, Loaded, Saved, SaveFailed } Disk;
 
 typedef struct {
@@ -50,6 +52,8 @@ typedef struct {
     // Each column has one validity bit and one activity bit per source.
     uint8_t valid[Columns], high[Columns];
     Pattern patterns[Sources];
+    int8_t places[2][Bands];
+    uint8_t captured, capture, progress;
     uint16_t discoveries;
     uint8_t lane;
     Disk dex_disk;

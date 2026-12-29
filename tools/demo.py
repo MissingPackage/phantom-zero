@@ -20,15 +20,22 @@ def preview():
     from PIL import Image
 
     board = Image.new("RGB", (544, 216), "#171a1c")
-    for n in range(12):
-        if n == 1:
-            sim.press(4)
-            for _ in range(360):
-                sim.step()
+    sim.press(4)
+    sim.press(0)
+    sim.press(0)  # Places
+    for tick in range(360):
+        if tick == 240:
+            sim.press(2)
+        if tick == 315:
             sim.press(3)
-        elif n > 1:
+        sim.step()
+    sim.press(1)
+    sim.press(1)  # Watch
+    sim.press(3)
+    for n in range(12):
+        if n:
             sim.press(1)
-        if n == 5:
+        if n == 4:
             sim.press(2)  # IR, shared by Signal Dex and Rhythm
         screen = Image.frombytes("P", (128, 64), pixels())
         screen.putpalette([255, 166, 56, 35, 23, 16])
