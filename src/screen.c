@@ -1,0 +1,174 @@
+#include "phantom.h"
+#include <stdio.h>
+#include <string.h>
+
+// Five columns, least significant bit at the top. One framebuffer on all targets.
+static const uint8_t font[][5] = {
+    {62, 81, 73, 69, 62},  {0, 66, 127, 64, 0},   {98, 81, 73, 73, 70},  {34, 65, 73, 73, 54},
+    {24, 20, 18, 127, 16}, {39, 69, 69, 69, 57},  {60, 74, 73, 73, 48},  {1, 113, 9, 5, 3},
+    {54, 73, 73, 73, 54},  {6, 73, 73, 41, 30},   {126, 9, 9, 9, 126},   {127, 73, 73, 73, 54},
+    {62, 65, 65, 65, 34},  {127, 65, 65, 34, 28}, {127, 73, 73, 73, 65}, {127, 9, 9, 9, 1},
+    {62, 65, 73, 73, 122}, {127, 8, 8, 8, 127},   {0, 65, 127, 65, 0},   {32, 64, 65, 63, 1},
+    {127, 8, 20, 34, 65},  {127, 64, 64, 64, 64}, {127, 2, 12, 2, 127},  {127, 4, 8, 16, 127},
+    {62, 65, 65, 65, 62},  {127, 9, 9, 9, 6},     {62, 65, 81, 33, 94},  {127, 9, 25, 41, 70},
+    {38, 73, 73, 73, 50},  {1, 1, 127, 1, 1},     {63, 64, 64, 64, 63},  {31, 32, 64, 32, 31},
+    {63, 64, 56, 64, 63},  {99, 20, 8, 20, 99},   {3, 4, 120, 4, 3},     {97, 81, 73, 69, 67},
+    {8, 8, 8, 8, 8},       {8, 8, 62, 8, 8},      {64, 32, 16, 8, 4},    {0, 96, 96, 0, 0},
+    {8, 20, 34, 65, 0},    {0, 65, 34, 20, 8},    {99, 19, 8, 100, 99},  {0, 54, 54, 0, 0}};
+static const char symbols[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-+/.<>%:";
+static const char* const mhz[] = {"315.00", "433.92", "868.35"};
+static const char* const names[] = {"WATCH", "SCOPE", "DNA", "IR PULSE", "HISTORY", "MEMORY"};
+
+static void box(uint8_t* f, int x, int y, int w, int h) {
+    for(int j = y; j < y + h && j < 64; ++j)
+        for(int i = x; i < x + w && i < 128; ++i)
+            if(i >= 0 && j >= 0) f[j * 16 + i / 8] ^= 1u << (i % 8);
+}
+
+static void label(uint8_t* f, int x, int y, const char* s) {
+    for(; *s; ++s, x += 6) {
+        const char* glyph = strchr(symbols, *s);
+        if(!glyph) continue;
+        for(int i = 0; i < 5; ++i)
+            for(int j = 0; j < 7; ++j)
+                if(font[glyph - symbols][i] & (1 << j)) box(f, x + i, y + j, 1, 1);
+    }
+}
+
+static void ghost(uint8_t* f, int x, int y, int scale, bool awake) {
+    static const uint16_t sprite[] = {0x07e0, 0x1ff8, 0x3ffc, 0x7ffe, 0x7ffe, 0xffff,
+                                      0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff,
+                                      0xffff, 0xf3cf, 0xe187, 0xc003};
+    for(int j = 0; j < 16; ++j)
+        for(int i = 0; i < 16; ++i)
+            if(sprite[j] & (1 << i)) box(f, x + i * scale, y + j * scale, scale, scale);
+    for(int i = 3; i <= 10; i += 7)
+        box(f, x + i * scale, y + 6 * scale, 3 * scale, (awake ? 4 : 1) * scale);
+}
+
+static void watch(const Phantom* p, uint8_t* f) {
+    char buf[24];
+    for(int i = 0; i < Bands; ++i) {
+        const Band* b = &p->band[i];
+        int y = 15 + i * 13;
+        if(i == p->selected) label(f, 0, y, ">");
+        label(f, 7, y, mhz[i]);
+        if(b->used)
+            snprintf(buf, sizeof(buf), "%4d", b->last);
+        else
+            snprintf(buf, sizeof(buf), "  --");
+        label(f, 46, y, buf);
+        int n =
+            b->count < Learn ? 8 * b->count / Learn : (b->used ? (b->last - b->floor + 4) / 4 : 0);
+        for(int j = 0; j < 8; ++j) {
+            int h = j < n ? 2 + j : 1;
+            box(f, 74 + 4 * j, y + 7 - h, 3, h);
+        }
+        if(b->active) box(f, 6, y - 2, 65, 11);
+    }
+    bool alert = p->nevents && p->tick - p->events[0].tick < 16;
+    ghost(f, 109, alert ? 16 : 19, 1, alert);
+    label(f, 111, 41, p->ir_busy ? "--" : "IR");
+    if(p->ir_active) box(f, 108, 39, 18, 11);
+}
+
+static void trace(uint8_t* f, const Phantom* p, bool ir) {
+    const Band* b = &p->band[p->selected];
+    char s[36];
+    if(ir)
+        snprintf(s, sizeof(s), "EDGE %lu RUN %lu", (unsigned long)p->edges,
+                 (unsigned long)p->ir_bursts);
+    else if(b->used)
+        snprintf(s, sizeof(s), "%s MHZ %d DBM", mhz[p->selected], b->last);
+    else
+        snprintf(s, sizeof(s), "%s MHZ -- DBM", mhz[p->selected]);
+    label(f, 3, 15, s);
+    box(f, 3, 50, 121, 1);
+    for(int i = 0; i < Trace; ++i) {
+        if(!ir && i < Trace - b->used) continue;
+        int n = ir ? p->ir_trace[i] : b->trace[i] - (b->count < Learn ? -110 : b->floor) + 2;
+        if(n > 0) box(f, 4 + 2 * i, 50 - (n > 25 ? 25 : n), 1, n > 25 ? 25 : n);
+    }
+    if(!ir && b->count == Learn)
+        for(int i = 0; i < 120; i += 4)
+            box(f, 5 + i, 36, 1, 1);
+}
+
+void phantom_render(const Phantom* p, uint8_t f[Frame]) {
+    char s[36];
+    memset(f, 0, Frame);
+    if(p->menu) {
+        ghost(f, 7, 9, 2, true);
+        label(f, 48, 5, "P H A N T O M");
+        label(f, 57, 21, "LIVE WATCH");
+        label(f, 57, 35, "DEMO");
+        box(f, 52, p->demo ? 32 : 18, 70, 13);
+        label(f, 4, 55, "OK START   BACK EXIT");
+        return;
+    }
+    label(f, 2, 2, names[p->page]);
+    label(f, 67, 2, p->demo ? "DEMO" : "LIVE");
+    label(f, 101, 2, p->paused ? "HOLD" : "<  >");
+    box(f, 0, 0, 128, 11);
+    const Band* b = &p->band[p->selected];
+    const char* footer = p->paused ? "OK RESUME" : "OK PAUSE   BACK EXIT";
+    if(p->rf_error && (p->page <= Dna || p->page == Memory)) {
+        label(f, 5, 23, "RADIO UNAVAILABLE");
+        label(f, 5, 36, "TRY IR PULSE");
+    } else if(p->page == Watch) {
+        watch(p, f);
+        if(!phantom_ready(p) && !p->paused) footer = "LEARNING   BACK EXIT";
+    } else if(p->page == Scope || p->page == Pulse) {
+        if(p->page == Pulse && p->ir_busy)
+            label(f, 13, 30, "IR RECEIVER BUSY");
+        else
+            trace(f, p, p->page == Pulse);
+        if(p->page == Scope && !p->paused) footer = "UP/DOWN BAND  OK HOLD";
+    } else if(p->page == Dna) {
+        snprintf(s, sizeof(s), "%s MHZ", mhz[p->selected]);
+        label(f, 3, 14, s);
+        if(b->count == Learn && b->used) {
+            snprintf(s, sizeof(s), "BASE %d  PEAK %d", b->floor, b->peak);
+            label(f, 3, 24, s);
+            snprintf(s, sizeof(s), "RISE %+d DB", b->last - b->floor);
+            label(f, 3, 34, s);
+            snprintf(s, sizeof(s), "HIGH %lu/%lu", (unsigned long)b->hits,
+                     (unsigned long)b->visits);
+            label(f, 3, 44, s);
+        } else {
+            snprintf(s, sizeof(s), "SAMPLES %u/31", (unsigned)b->count);
+            label(f, 3, 31, s);
+        }
+        if(!p->paused) footer = "UP/DOWN BAND  OK HOLD";
+    } else if(p->page == History) {
+        if(!p->nevents) label(f, 10, 28, "NO CHANGES YET");
+        for(int i = 0; i < 3 && i + p->offset < p->nevents; ++i) {
+            const Event* e = &p->events[i + p->offset];
+            if(e->source == Bands)
+                snprintf(s, sizeof(s), "IR BURST");
+            else
+                snprintf(s, sizeof(s), "%s +%d DB", mhz[e->source], e->rise);
+            label(f, 3, 16 + i * 13, s);
+            snprintf(s, sizeof(s), "%02u", (unsigned)(i + p->offset + 1));
+            label(f, 111, 16 + i * 13, s);
+        }
+        if(!p->paused) footer = "UP/DOWN LOG  OK HOLD";
+    } else {
+        static const char* const state[] = {"RAM ONLY", "RESTORED", "SAVED", "SAVE FAILED"};
+        label(f, 3, 15, p->demo ? "DEMO / RAM ONLY" : state[p->disk]);
+        for(int i = 0; i < Bands; ++i) {
+            if(p->band[i].count == Learn)
+                snprintf(s, sizeof(s), "%d", p->band[i].floor);
+            else
+                snprintf(s, sizeof(s), "%u/31", (unsigned)p->band[i].count);
+            label(f, 3 + 42 * i, 28, s);
+        }
+        label(f, 3, 42, "HOLD OK TO RELEARN");
+        footer = p->demo            ? "DEMO  NO SD WRITES"
+                 : phantom_ready(p) ? "OK SAVE    BACK EXIT"
+                                    : "LEARNING   BACK EXIT";
+        if(p->paused && !phantom_ready(p)) footer = "RESUME IN WATCH";
+    }
+    box(f, 0, 53, 128, 1);
+    label(f, 2, 56, footer);
+}

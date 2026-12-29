@@ -1,0 +1,15 @@
+App(
+    appid="phantom_zero",
+    name="PHANTOM",
+    apptype=FlipperAppType.EXTERNAL,
+    entry_point="phantom_zero_app",
+    requires=["gui", "storage"],
+    stack_size=4096,
+    sources=["src/*.c"],
+    fap_version=(0, 1),
+    fap_author="MissingPackage",
+    fap_category="Tools",
+    fap_icon="ghost.png",
+    fap_description="Watch changes in ambient radio energy and infrared activity.",
+    fap_weburl="https://github.com/MissingPackage/phantom-zero",
+)

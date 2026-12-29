@@ -1,0 +1,7 @@
+/dist/
+/build/
+/.vscode/
+*.elf
+*.fap
+__pycache__/
+compile_commands.json
