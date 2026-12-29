@@ -3,6 +3,15 @@ FLAGS = -Isrc -std=c11 -Wall -Wextra -Werror -pedantic
 CORE = src/engine.c src/screen.c
 
 .PHONY: test sanitize demo preview
+.PHONY: test-ir
+IR_DIR = $(RM_ROOT)/lib/infrared/encoder_decoder
+test-ir:
+	@test -f "$(IR_DIR)/infrared.c" || { echo "Set RM_ROOT to the firmware checkout"; exit 1; }
+	mkdir -p build
+	$(CC) -std=gnu11 -O2 -Isrc -Itests -Itests/ir_host -I"$(IR_DIR)" $(CORE) tests/infrared.c \
+		"$(IR_DIR)"/*.c "$(IR_DIR)"/*/*.c -o build/ir-test
+	./build/ir-test
+
 test: build/tests build/device
 	./build/tests
 	./build/device

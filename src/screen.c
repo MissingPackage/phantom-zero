@@ -18,7 +18,8 @@ static const uint8_t font[][5] = {
 static const char symbols[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-+/.<>%:";
 static const char* const mhz[] = {"315.00", "433.92", "868.35"};
 static const char* const names[] = {"WATCH", "GHOST", "TIMELINE", "COMPARE", "SIGNAL DEX",
-                                    "RHYTHM", "SCOPE", "DNA", "IR PULSE", "HISTORY", "PLACES", "MEMORY"};
+                                    "RHYTHM", "SCOPE", "DNA", "IR PULSE", "IR WAVE", "WATERFALL",
+                                    "ALERTS", "HISTORY", "PLACES", "MEMORY"};
 static const char* const lanes[] = {"315", "433", "868", "IR"};
 
 static void box(uint8_t* f, int x, int y, int w, int h) {
@@ -291,6 +292,60 @@ static void trace(uint8_t* f, const Phantom* p, bool ir) {
             box(f, 5 + i, 50 - TriggerDb - 2, 1, 1);
 }
 
+static void waveform(const Phantom* p, uint8_t* f) {
+    if(p->ir_busy || p->overflow || !p->nwave) {
+        label(f, 6, 28, p->ir_busy ? "IR RECEIVER BUSY" :
+                        p->overflow ? "IR BUFFER FULL" : "WAITING FOR IR");
+        return;
+    }
+    label(f, 3, 14, p->protocol[0] ? p->protocol : "UNKNOWN");
+    char s[20];
+    snprintf(s, sizeof(s), "%u%s EDGES", (unsigned)p->nwave, p->clipped ? "+" : "");
+    label(f, 73, 14, s);
+    // Display the demodulated envelope. Each dotted division is 20 pixels.
+    unsigned scale = 500 >> p->zoom;
+    for(int x = 3; x <= 123; x += 20)
+        for(int y = 30; y <= 40; y += 3)
+            box(f, x, y, 1, 1);
+    unsigned elapsed = 0;
+    for(int i = 0; i < p->nwave; ++i) {
+        unsigned x = 3 + elapsed / scale;
+        if(x >= 124) break;
+        elapsed += p->wave[i] & 0x7fff;
+        unsigned end = 3 + elapsed / scale;
+        if(end == x) continue;
+        if(end > 124) end = 124;
+        box(f, x, p->wave[i] & 0x8000 ? 26 : 44, end - x, 1);
+        if(i) box(f, x, 27, 1, 17);
+    }
+    box(f, 3, 49, 21, 1);
+    label(f, 27, 46, p->zoom == 0 ? "10 MS" : p->zoom == 1 ? "5 MS" : "2.5 MS");
+}
+
+static void waterfall(const Phantom* p, uint8_t* f) {
+    for(int i = 0; i < Bands; ++i) {
+        label(f, 13 + 42 * i, 13, lanes[i]);
+        box(f, 21 + 42 * i, 21, 1, 2);
+    }
+    if(!p->rows) {
+        label(f, 29, 33, "SCANNING...");
+        return;
+    }
+    for(int y = 0; y < p->rows; ++y) {
+        for(int i = 0; i < Bins; ++i) {
+            unsigned level = (p->waterfall[y] >> (2 * i)) & 3u;
+            int x = 2 + i * 8 + (i / 5) * 2;
+            if(level == 3)
+                box(f, x, 24 + y, 8, 1);
+            else if(level == 2)
+                for(int j = y & 1; j < 8; j += 2)
+                    box(f, x + j, 24 + y, 1, 1);
+            else if(level == 1)
+                box(f, x + (y * 3 + i) % 8, 24 + y, 1, 1);
+        }
+    }
+}
+
 void phantom_render(const Phantom* p, uint8_t f[Frame]) {
     char s[36];
     memset(f, 0, Frame);
@@ -311,7 +366,7 @@ void phantom_render(const Phantom* p, uint8_t f[Frame]) {
     const char* footer = p->paused ? "OK RESUME" : "OK PAUSE   BACK EXIT";
     if(p->rf_error &&
        (p->page != Ghost && p->page != Timeline && p->page != Pulse && p->page != History &&
-        p->page != Dex && p->page != Rhythm)) {
+        p->page != Dex && p->page != Rhythm && p->page != Wave && p->page != Alerts)) {
         label(f, 5, 23, "RADIO UNAVAILABLE");
         label(f, 5, 36, "TRY IR PULSE");
     } else if(p->page == Watch) {
@@ -338,8 +393,29 @@ void phantom_render(const Phantom* p, uint8_t f[Frame]) {
                      (unsigned)p->progress, Bands * Window);
             footer = s;
         } else if(!p->paused) {
-            footer = "UP A  DOWN B   DBM/DB";
+            footer = p->places_disk == SaveFailed ? "FAILED  HOLD OK RETRY" :
+                     p->places_disk == Saved ? "UP A  DOWN B   SAVED" :
+                     p->places_disk == Loaded ? "UP A  DOWN B  LOADED" :
+                     p->captured && !p->demo ? "UP/DN AB HOLD OK SAVE" :
+                                              "UP A  DOWN B   DBM/DB";
         }
+    } else if(p->page == Wave) {
+        waveform(p, f);
+        if(!p->paused) footer = "UP/DOWN ZOOM  OK HOLD";
+    } else if(p->page == Waterfall) {
+        waterfall(p, f);
+        if(!p->paused && p->rows && p->peak_row >= -125) {
+            snprintf(s, sizeof(s), "15 BINS  MAX %d DBM", p->peak_row);
+            footer = s;
+        }
+    } else if(p->page == Alerts) {
+        static const char* const modes[] = {"OFF", "LED", "VIBRATION", "LED + VIBRATION"};
+        label(f, 5, 15, modes[p->alerts]);
+        box(f, 2, 13, 124, 11);
+        label(f, 4, 28, "315 BLUE   433 GREEN");
+        label(f, 4, 40, "868 RED    IR PINK");
+        if(!p->paused) footer = p->demo ? "DEMO  ALERTS MUTED" :
+                               p->alerts ? "UP/DOWN HOLD OK TEST" : "UP/DOWN CHOOSE MODE";
     } else if(p->page == Scope || p->page == Pulse) {
         if(p->page == Pulse && p->ir_busy)
             label(f, 13, 30, "IR RECEIVER BUSY");

@@ -14,16 +14,20 @@ enum {
     TriggerDb = 12,
     RearmDb = 6,
     Sources = Bands + 1,
+    Bins = Bands * 5,
+    Rows = 28,
+    Pulses = 48,
     GapLimit = 60000,
     Seen = 1,
     Streak = 2,
     Regular = 4
 };
 typedef enum {
-    Watch, Ghost, Timeline, Compare, Dex, Rhythm, Scope, Dna, Pulse, History, Places, Memory, Pages
+    Watch, Ghost, Timeline, Compare, Dex, Rhythm, Scope, Dna, Pulse, Wave, Waterfall, Alerts,
+    History, Places, Memory, Pages
 } Page;
 typedef enum { Left, Right, Up, Down, Ok, HoldOk, Back } Key;
-typedef enum { NoAction, StartLive, SaveProfile, SaveDex, StartCapture, Quit } Action;
+typedef enum { NoAction, StartLive, SaveProfile, SaveDex, SavePlaces, StartCapture, TestAlert, Quit } Action;
 typedef enum { Unsaved, Loaded, Saved, SaveFailed } Disk;
 
 typedef struct {
@@ -54,6 +58,14 @@ typedef struct {
     Pattern patterns[Sources];
     int8_t places[2][Bands];
     uint8_t captured, capture, progress;
+    Disk places_disk;
+    uint32_t waterfall[Rows], row;
+    uint8_t bin, rows, alerts;
+    int8_t peak_now, peak_row;
+    uint16_t wave[Pulses];
+    uint8_t nwave, zoom;
+    bool clipped, overflow;
+    char protocol[14];
     uint16_t discoveries;
     uint8_t lane;
     Disk dex_disk;
@@ -74,6 +86,11 @@ uint16_t phantom_period(const Pattern* pattern);
 bool phantom_pack_dex(const Phantom* p, uint32_t serial, uint8_t data[Record]);
 bool phantom_unpack_dex(Phantom* p, uint32_t* serial, const uint8_t data[Record]);
 void phantom_demo(Phantom* p);
+void phantom_waterfall(Phantom* p, int dbm);
+void phantom_pulse(Phantom* p, bool mark, uint32_t us);
+void phantom_protocol(Phantom* p, const char* name);
+bool phantom_pack_places(const Phantom* p, uint32_t serial, uint8_t data[Record]);
+bool phantom_unpack_places(Phantom* p, uint32_t* serial, const uint8_t data[Record]);
 void phantom_render(const Phantom* p, uint8_t frame[Frame]);
 bool phantom_ready(const Phantom* p);
 bool phantom_pack(const Phantom* p, uint32_t serial, uint8_t data[Record]);

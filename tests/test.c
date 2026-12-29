@@ -260,6 +260,91 @@ static void places(void) {
     assert(!p.capture && p.captured == 3 && p.places[1][0] == -102);
 }
 
+static void place_storage(void) {
+    Phantom p = calibrated(), q;
+    p.page = Places;
+    uint8_t one[Record], both[Record];
+    uint32_t seq = 0;
+    assert(!phantom_pack_places(&p, 1, one));
+    p.captured = 2;
+    p.places[1][0] = -125;
+    p.places[1][1] = -1;
+    p.places[1][2] = 0;
+    assert(phantom_key(&p, HoldOk) == SavePlaces);
+    assert(phantom_pack_places(&p, UINT32_MAX, one));
+    assert(phantom_key(&p, Up) == StartCapture);
+    assert(!phantom_pack_places(&p, 0, both));
+    for(unsigned i = 0; i < Window; ++i)
+        sweep(&p, -91);
+    assert(phantom_pack_places(&p, 0, both));
+    phantom_init(&q);
+    assert(!phantom_unpack(&q, &seq, one) && !phantom_unpack_dex(&q, &seq, one));
+    assert(phantom_unpack_places(&q, &seq, one));
+    assert(q.captured == 2 && !memcmp(q.places[1], p.places[1], Bands));
+    for(unsigned i = 0; i < 8 * Record; ++i) {
+        both[i / 8] ^= 1u << (i % 8);
+        assert(!phantom_unpack_places(&q, &seq, both));
+        assert(q.captured == 2 && seq == UINT32_MAX);
+        both[i / 8] ^= 1u << (i % 8);
+    }
+    assert(phantom_unpack_places(&q, &seq, both) && !seq);
+    assert(!phantom_unpack_places(&q, &seq, one));
+    assert(q.captured == 3 && !memcmp(q.places, p.places, sizeof(p.places)));
+    assert(!phantom_ready(&q) && q.disk == Unsaved && q.dex_disk == Unsaved);
+    q.menu = false;
+    q.page = Memory;
+    phantom_key(&q, HoldOk);
+    assert(q.captured == 3 && q.places_disk == Loaded && q.places[0][0] == -91);
+    q.page = Places;
+    assert(phantom_key(&q, HoldOk) == NoAction);
+    q.demo = true;
+    assert(!phantom_pack_places(&q, 0, one) && !phantom_unpack_places(&q, &seq, one));
+}
+
+static void displays(void) {
+    Phantom p = calibrated();
+    p.page = Waterfall;
+    int bins[Bins] = {-126, -125, -96, -95, -81, -80, 0, 1, -100, -90, -110, -90, -80, -70, -68};
+    uint32_t tick = p.tick;
+    for(int i = 0; i < Bins; ++i)
+        phantom_waterfall(&p, bins[i]);
+    assert(p.rows == 1 && p.peak_row == 0 && p.tick == tick && !p.triggers);
+    assert((p.waterfall[0] & 0xFFFFu) == 0x3E94u);
+    phantom_key(&p, Ok);
+    phantom_waterfall(&p, -100);
+    assert(!p.bin);
+    phantom_key(&p, Ok);
+    for(unsigned i = 0; i < Rows * Bins; ++i)
+        phantom_waterfall(&p, -120);
+    assert(p.rows == Rows && p.waterfall[Rows - 1] == 0x15555555u);
+    assert(p.band[0].floor == -102 && p.peak_row == -120);
+    phantom_key(&p, Left);
+    assert(p.page == Wave && !p.bin);
+    phantom_pulse(&p, false, 12000);
+    phantom_pulse(&p, true, 0);
+    assert(!p.nwave);
+    phantom_pulse(&p, true, 9000);
+    phantom_pulse(&p, false, 4500);
+    assert(p.wave[0] == (0x8000 | 9000) && p.wave[1] == 4500);
+    for(int i = 0; i < 1000; ++i)
+        phantom_pulse(&p, i & 1, UINT32_MAX);
+    assert(p.wave[2] == 32767 && p.nwave == Pulses && p.clipped);
+    phantom_protocol(&p, "Samsung32");
+    assert(!strcmp(p.protocol, "SAMSUNG32"));
+    uint8_t f[Frame];
+    for(int i = 0; i < 3; ++i) {
+        assert(p.zoom == i);
+        phantom_render(&p, f);
+        phantom_key(&p, Up);
+    }
+    p.page = Alerts;
+    assert(!p.alerts && phantom_key(&p, HoldOk) == NoAction);
+    phantom_key(&p, Up);
+    assert(p.alerts == 3 && phantom_key(&p, HoldOk) == TestAlert);
+    p.demo = true;
+    assert(phantom_key(&p, HoldOk) == NoAction);
+}
+
 static void soak(void) {
     Phantom p = calibrated();
     uint8_t f[Frame];
@@ -281,6 +366,8 @@ static void soak(void) {
 }
 
 int main(void) {
+    displays();
+    place_storage();
     places();
     dex();
     comparison();
@@ -290,6 +377,6 @@ int main(void) {
     storage();
     navigation();
     printf(
-        "PASS  detection, persistence, navigation, timeline, comparison, dex, rhythm, places, 1M visits (%zu B model)\n",
+        "PASS  detection, persistence, controls, dex, rhythm, places, waterfall, IR, 1M visits (%zu B model)\n",
         sizeof(Phantom));
 }

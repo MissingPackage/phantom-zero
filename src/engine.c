@@ -1,12 +1,14 @@
 #include "phantom.h"
 #include <string.h>
 
-_Static_assert(sizeof(Phantom) <= 712, "Exceeds the 0.2 model RAM budget");
+_Static_assert(sizeof(Phantom) <= 1024, "Exceeds the 0.5 model RAM budget");
+_Static_assert(Bins <= 16, "Two bits per waterfall bin");
 _Static_assert(Trace >= Learn && Learn >= Window, "Median window too large");
 
 void phantom_init(Phantom* p) {
     memset(p, 0, sizeof(*p));
     p->menu = true;
+    p->peak_row = p->peak_now = -126;
 }
 
 bool phantom_ready(const Phantom* p) {
@@ -26,11 +28,22 @@ Action phantom_key(Phantom* p, Key key) {
     } else if(p->page == Places && key == Ok && p->capture) {
         p->capture = p->progress = 0;
     } else if(key == Left || key == Right) {
+        bool scanning = p->page == Waterfall;
         p->capture = p->progress = 0;
         p->page = (p->page + (key == Left ? Pages - 1 : 1)) % Pages;
+        if(scanning || p->page == Waterfall) {
+            p->bin = p->row = 0;
+            p->peak_now = -126;
+            memset(p->patterns, 0, sizeof(p->patterns));
+            if(!scanning) p->rows = 0;
+        }
         p->offset = 0;
     } else if(key == Up || key == Down) {
-        if(p->page == Places) {
+        if(p->page == Alerts) {
+            p->alerts = (p->alerts + (key == Up ? 3 : 1)) % 4;
+        } else if(p->page == Wave) {
+            p->zoom = (p->zoom + (key == Up ? 1 : 2)) % 3;
+        } else if(p->page == Places) {
             if(!p->paused && !p->rf_error && !p->capture) {
                 p->capture = key == Up ? 1 : 2;
                 p->progress = 0;
@@ -44,6 +57,12 @@ Action phantom_key(Phantom* p, Key key) {
         } else {
             p->selected = (p->selected + (key == Up ? Bands - 1 : 1)) % Bands;
         }
+    } else if(p->page == Places && key == HoldOk) {
+        if(!p->demo && p->captured && !p->capture &&
+           (p->places_disk == Unsaved || p->places_disk == SaveFailed))
+            return SavePlaces;
+    } else if(p->page == Alerts && key == HoldOk) {
+        if(!p->demo && p->alerts) return TestAlert;
     } else if(p->page == Dex && key == HoldOk) {
         if(!p->demo && p->discoveries && (p->dex_disk == Unsaved || p->dex_disk == SaveFailed))
             return SaveDex;
@@ -52,7 +71,15 @@ Action phantom_key(Phantom* p, Key key) {
             bool demo = p->demo, busy = p->ir_busy, error = p->rf_error;
             uint16_t discoveries = p->discoveries;
             Disk disk = p->dex_disk;
+            uint8_t captured = p->captured, alerts = p->alerts;
+            Disk places_disk = p->places_disk;
+            int8_t places[2][Bands];
+            memcpy(places, p->places, sizeof(places));
             phantom_init(p);
+            memcpy(p->places, places, sizeof(places));
+            p->captured = captured;
+            p->places_disk = places_disk;
+            p->alerts = alerts;
             p->discoveries = discoveries;
             p->dex_disk = disk;
             p->menu = false;
@@ -206,6 +233,7 @@ void phantom_visit(Phantom* p, int dbm, uint32_t edges, uint32_t elapsed_ms) {
             for(int i = 0; i < Bands; ++i)
                 p->places[p->capture - 1][i] = median(&p->band[i], Window);
             p->captured |= p->capture;
+            p->places_disk = Unsaved;
             p->capture = p->progress = 0;
         }
     }
@@ -227,9 +255,60 @@ void phantom_visit(Phantom* p, int dbm, uint32_t edges, uint32_t elapsed_ms) {
     }
 }
 
+void phantom_waterfall(Phantom* p, int dbm) {
+    if(p->paused || p->page != Waterfall) return;
+    if(dbm >= -125 && dbm <= 0) {
+        unsigned power = dbm < -95 ? 1 : dbm < -80 ? 2 : 3;
+        p->row |= power << (2 * p->bin);
+        if(dbm > p->peak_now) p->peak_now = dbm;
+    }
+    if(++p->bin != Bins) return;
+    memmove(p->waterfall + 1, p->waterfall, (Rows - 1) * sizeof(uint32_t));
+    p->waterfall[0] = p->row;
+    if(p->rows < Rows) ++p->rows;
+    p->bin = p->row = 0;
+    p->peak_row = p->peak_now;
+    p->peak_now = -126;
+}
+
+void phantom_pulse(Phantom* p, bool mark, uint32_t us) {
+    if(!us || (!mark && !p->nwave)) return;
+    if(p->nwave == Pulses) {
+        p->clipped = true;
+        return;
+    }
+    if(us > 32767) us = 32767;
+    p->wave[p->nwave++] = us | (mark ? 0x8000 : 0);
+}
+
+void phantom_protocol(Phantom* p, const char* name) {
+    size_t i = 0;
+    for(; name[i] && i + 1 < sizeof(p->protocol); ++i) {
+        char ch = name[i];
+        p->protocol[i] = ch >= 'a' && ch <= 'z' ? ch - 'a' + 'A' : ch;
+    }
+    p->protocol[i] = 0;
+}
+
 void phantom_demo(Phantom* p) {
-    if(!p->demo) return;
+    if(!p->demo || p->paused || p->menu) return;
+    if(p->page == Waterfall) {
+        for(int i = 0; i < Bins; ++i)
+            phantom_waterfall(p, (i + p->tick / 2) % 9 == 0 ? -67 : (i == 7 ? -87 : -103));
+        ++p->tick;
+        return;
+    }
     uint32_t t = p->tick, phase = t % 100;
+    if(phase == 57) {
+        p->nwave = 0;
+        phantom_pulse(p, true, 9000);
+        phantom_pulse(p, false, 4500);
+        for(int i = 0; i < 32; ++i) {
+            phantom_pulse(p, true, 560);
+            phantom_pulse(p, false, (i / 8) % 2 ? 1690 : 560);
+        }
+        phantom_protocol(p, "NEC");
+    }
     int dbm = -100 + 5 * p->next + (int)((t * 13 + t / 7) % 7) - 3;
     if(t >= Learn * Bands && phase >= 8 && phase < 24 && p->next == (1 + t / 100) % 3) dbm += 29;
     if(t >= 300 && t % 300 >= 28 && t % 300 < 78 && p->next == 0) dbm += 16;
@@ -282,6 +361,36 @@ static bool accept_record(const uint8_t data[Record], const char* magic, Disk di
         version = (version << 8) | data[4 + i];
     if(disk == Loaded && (version - *serial) >= 0x80000000u) return false;
     *serial = version;
+    return true;
+}
+
+// Zero marks an empty column. Store -dBm + 1 to represent 0 dBm unambiguously.
+bool phantom_pack_places(const Phantom* p, uint32_t serial, uint8_t data[Record]) {
+    if(p->demo || !p->captured || p->capture) return false;
+    memset(data, 0, Record);
+    for(int j = 0; j < 2; ++j)
+        if(p->captured & (1u << j))
+            for(int i = 0; i < Bands; ++i)
+                data[8 + j * Bands + i] = 1 - p->places[j][i];
+    seal(data, serial, "PHP1");
+    return true;
+}
+
+bool phantom_unpack_places(Phantom* p, uint32_t* serial, const uint8_t data[Record]) {
+    uint8_t mask = 0;
+    int8_t places[2][Bands] = {0};
+    for(int j = 0; j < 2; ++j) {
+        const uint8_t* column = data + 8 + j * Bands;
+        for(int i = 0; i < Bands; ++i) {
+            if(column[i] > 126 || (!column[i] != !column[0])) return false;
+            if(column[i]) places[j][i] = 1 - column[i];
+        }
+        if(column[0]) mask |= 1u << j;
+    }
+    if(p->demo || !mask || !accept_record(data, "PHP1", p->places_disk, serial)) return false;
+    memcpy(p->places, places, sizeof(places));
+    p->captured = mask;
+    p->places_disk = Loaded;
     return true;
 }
 

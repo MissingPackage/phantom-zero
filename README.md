@@ -1,10 +1,10 @@
 # PHANTOM Zero
 
-**See the invisible.** A pocket activity monitor for Flipper Zero. Watch changes in radio energy across three bands while the built-in infrared receiver counts bursts. No add-on board, SDR or phone required.
+**See the invisible.** A pocket activity monitor for Flipper Zero. Compare radio energy across three bands, inspect infrared pulses and identify supported IR protocols. No add-on board, SDR or phone required.
 
-![Twelve PHANTOM pages rendered by the C engine with demo data](docs/screens.png)
+![PHANTOM menu and fifteen pages rendered by the C engine with demo data](docs/screens.png)
 
-**0.4 · Experimental.** Places compares two short RF measurements without changing the saved baseline. The gallery above uses simulated observations. See the [roadmap](docs/roadmap.md) and [hardware results](docs/testing.md).
+**0.5 · Experimental.** New in this version are saved Places, IR Wave with protocol labels, a 15-frequency Waterfall and optional LED and vibration alerts. The gallery above uses simulated observations. See the [roadmap](docs/roadmap.md) and [hardware results](docs/testing.md).
 
 ## Try it
 
@@ -16,19 +16,38 @@
 
 | Control | Action |
 | --- | --- |
-| Left / Right | Cycle through twelve pages |
+| Left / Right | Cycle through fifteen pages |
 | Up / Down | Select a band, choose an RF or IR lane on Dex and Rhythm, or scroll through History |
 | OK | Pause or resume sampling. In Memory, save a complete live profile |
 | Hold OK in Memory | Clear this session and relearn. The previous SD profile remains until you save |
 | Hold OK in Signal Dex | Save new discoveries to the SD card in Live mode |
 | Up / Down in Places | Measure A / B. OK cancels a measurement in progress |
+| Hold OK in Places | Save the available measurements, even if only one is complete |
+| Up / Down in IR Wave | Change the time scale |
+| Up / Down in Alerts | Select Off, LED, Vibration or both. Hold OK for a short test in Live |
 | Back | Exit from any page, including pause and calibration |
 
 ### Compare two spots
 
 From Watch press Left twice for Places. Press Up at the first spot and wait about four seconds for A. Move to the second spot, press Down and wait for B. Each column gives the median of 15 fresh peak RSSI readings per band in dBm. The last column shows B minus A in dB. Positive values mean higher received energy at B. Differences of 12 dB or more in either direction are highlighted. Repeat the measurements to check whether the difference persists over time.
 
-A missing reading restarts the 45-visit window. Press OK or leave Places to cancel a retake and keep the previous values. The two snapshots stay in RAM until you relearn or exit. They work independently of the calibration and Dex files.
+A missing reading restarts the 45-visit window. Press OK or leave Places to cancel a retake and keep the previous values. Hold OK in Places to save the current A/B pair. The next Live session loads the newest valid pair automatically. Relearning the Watch baseline leaves Places intact. A new measurement only replaces the saved value after you save again.
+
+### Recognize an IR remote
+
+Open IR Wave (six Left presses from Watch). Tap a button on your own remote, then press OK to freeze the display. The horizontal axis is time. A high trace represents an infrared mark and a low trace represents a gap. Up and Down cycle between 10, 5 and 2.5 ms per division. The display shows the first 48 intervals of the burst. A plus sign means more intervals arrived. The decoder continues processing beyond the preview. Fine transitions can merge at low zoom.
+
+Live mode uses the firmware IR decoder. The tested variants on RogueMaster are NEC, NECext, NEC42, NEC42ext, Samsung32, RC5, RC5X, RC6, SIRC, SIRC15, SIRC20, Kaseikyo, RCA and Pioneer. UNKNOWN means the decoder has no label yet. IR BUFFER FULL indicates lost timings. PHANTOM discards the incomplete sequence and waits for fresh input. Demo shows a synthetic NEC example.
+
+### Read the waterfall
+
+Press Left five times from Watch. Each group samples five frequencies around the indicated center, from −600 to +600 kHz in 300 kHz steps. The small tick marks the center. One row takes approximately 225 ms plus overhead. New rows enter at the top. A blank cell indicates no valid reading, sparse dots indicate below −95 dBm, a checkerboard indicates −95 to below −80 dBm and solid pixels indicate −80 dBm or higher. MAX refers to the newest row.
+
+Waterfall temporarily takes over the receiver. Ordinary Watch sampling, rhythm tracking, IR decoding and event alerts are suspended on this page. Leaving it restores normal acquisition. Sweeps are sequential, so short events can be missed. The display samples energy at selected frequencies and cannot identify a Sub-GHz protocol.
+
+### Choose alerts
+
+Press Left four times from Watch. Alerts start off each session and are silent in Demo. LED colors map to 315 MHz (blue), 433.92 MHz (green), 868.35 MHz (red) and IR (magenta). A new event triggers at most one notification every 1.5 seconds across all sources. The test uses the IR color and shares the cooldown. System notification preferences still apply.
 
 ### Find the beat
 
@@ -49,7 +68,11 @@ In Demo, go right twice to Timeline. Around the 32-second mark you should see ac
 - **Scope** shows the last 60 valid visits to the selected frequency. The dotted line marks the trigger level once calibrated.
 - **DNA** gives the frozen median, session peak including calibration, current difference in dB and high visits divided by valid post-calibration visits.
 - **IR Pulse** shows edge counts per window and a running burst count. The graph clips at 25 edges per window.
+- **IR Wave** shows the demodulated IR envelope and the last protocol label for that burst.
+- **Waterfall** scans 15 frequency bins with 28 rows of rolling history.
+- **Alerts** sets local feedback for new events.
 - **History** holds the latest 16 events in RAM, newest first. The right column shows elapsed sampling time since each onset in seconds, minutes or hours. Time freezes on pause and excludes incomplete visits discarded by a pause or save. Pause to read a busy log.
+- **Places** compares the two three-band profiles and shows their storage status.
 - **Memory** shows calibration progress or the saved reference levels in ascending frequency order.
 
 ## What the readings mean
@@ -58,7 +81,7 @@ The internal CC1101 rotates through 315.00, 433.92 and 868.35 MHz using the 270 
 
 The first 31 valid visits per band define a median. A rise of at least 12 dB opens an event. Two visits at or below 6 dB above the median rearm it. IR uses six or more edges per window and rearms after two windows with fewer than two edges each. These thresholds are experimental. A change can come from ambient noise or interference. A burst count cannot identify a device or establish distance.
 
-The app only measures received energy and IR activity. There is no transmission, payload decoding, replay, NFC or RFID polling. Profiles saved by 0.1 and 0.2 still work. Under `apps_data/phantom_zero`, the RF profile uses `a.bin` and `b.bin`. The 12 Dex flags use `dex_a.bin` and `dex_b.bin`. Each pair alternates between two 16-byte records with a sequence number and checksum. The app writes neither event history nor raw IR timings to disk.
+The app is receive-only. It displays the IR protocol name and ignores address and command fields. Earlier baseline and Dex files remain compatible. Under `apps_data/phantom_zero`, the RF profile uses `a.bin` and `b.bin`. The 12 Dex flags use `dex_a.bin` and `dex_b.bin`. Both Places columns are stored together, alternating between `places_a.bin` and `places_b.bin`. Each pair uses two 16-byte records with a sequence number and checksum. The app writes neither event history nor raw IR timings to disk.
 
 ## Build
 
@@ -99,6 +122,7 @@ On Linux, use a C11 compiler and Make. The simulator shares the device's C detec
 ```sh
 make test       # calibration, hysteresis, storage, navigation and demo
 make sanitize   # AddressSanitizer and UndefinedBehaviorSanitizer
+make test-ir RM_ROOT=../rm  # exercise the RogueMaster IR codecs in memory
 make demo       # interactive desktop demo with Python 3 and Tk
 make preview    # regenerate the screen gallery with Python 3 and Pillow
 ```

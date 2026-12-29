@@ -2,6 +2,15 @@
 
 Record the Flipper model, firmware revision, SDK and exact build of PHANTOM. Keep test results separate from the synthetic demo.
 
+## 0.5 checks
+
+The tested FAP was compiled from RogueMaster `8b29aaa1` for RM-420 (28 November 2026), API 88.27. Size 24,820 bytes, SHA-256 `ee947824d8187c412c5d3eed85b8ed80635edf0567e1947b8742951425c95302`. The host model occupies 936 bytes. The device also allocates the IR decoder and a fixed queue of 128 packed timings. The app stack remains 4096 bytes.
+
+- **Places on device.** Captured A and B at the same spot, held OK and checked the 16-byte SD record. After exit and relaunch the LOADED screen showed the same two triples. The test record was removed afterward.
+- **Display and controls on device.** Checked the live waterfall, freeze and resume, IR Wave waiting state and the LED + vibration test command. USB confirms the app stayed responsive. The physical light and vibration were not independently observed.
+- **Host IR tests.** Run `make test-ir RM_ROOT=../rm` with the matching checkout. The native harness feeds synthetic timings from the firmware encoder into PHANTOM's interrupt queue, drains it on the application thread and checks the firmware decoder's label. Adjacent equal-level intervals merge into one physical interval. All 14 variants matched. These tests do not check optical reception, signal distortion or recognition rates in the field.
+- **Host regression tests.** `make test` and `make sanitize` cover A-only or B-only records, sequence wrap, checksum errors, frozen and incomplete captures, packed waterfall levels, IR queue overflow, zoom, notification cooldown, a million visits and 300 simulated launches.
+
 ## 0.4 hardware results
 
 Installed on a Flipper Zero running RogueMaster RM-420 (28 November 2026, `8b29aaa1`, API 88.27). The 18,936-byte FAP has SHA-256 `d277c8ab3876002c9891fd1111aef111e61dfc99dbec3df7a17947061f858774`.
@@ -47,6 +56,6 @@ Start Live Watch, move to Ghost, and try a household IR remote. Exit with Back w
 
 The host suite injects all 128 possible single-bit corruptions into one profile, checks older record fallback logic, tests median robustness with 15 outliers in 31 samples and exercises 3,000 demo ticks. A deterministic stress test runs one million visits with both valid and invalid samples. It checks bounds, missing data and frozen references. Targeted cases cover the timeline, median shifts and elapsed time across a clock wrap.
 
-The device harness runs the real application loop against a single-threaded test double for the firmware APIs. It repeats eight scenarios 30 times, including Back with a full input queue, failed profile or Dex sync and retry, IR already busy, an invalid frequency, pause, demo and menu exit. It checks resource lifetimes and receiver shutdown calls. Real interrupt races, physical SD failures, firmware assertions and RF sensitivity require a Flipper.
+The device harness runs the real application loop against a single-threaded test double for the firmware APIs. It repeats ten scenarios 30 times, including Back with a full input queue, failed profile or Dex sync and retry, saving Places, notification cooldown, IR already busy, an invalid frequency, pause, demo and menu exit. It checks resource lifetimes and receiver shutdown calls. Real interrupt races, physical SD failures, firmware assertions and RF sensitivity require a Flipper.
 
 Before changing thresholds, collect independent quiet sessions on multiple days. Reserve entire days for validation. Report events per quiet hour, observed opportunities per band and missed known intervals alongside the actual dwell times. Avoid interpreting the fraction of high visits as a continuous duty cycle.

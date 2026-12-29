@@ -19,7 +19,13 @@ def pixels():
 def preview():
     from PIL import Image
 
-    board = Image.new("RGB", (544, 216), "#171a1c")
+    board = Image.new("RGB", (544, 286), "#171a1c")
+    def tile(n):
+        screen = Image.frombytes("P", (128, 64), pixels())
+        screen.putpalette([255, 166, 56, 35, 23, 16])
+        board.paste(screen.convert("RGB"), (7 + n % 4 * 134, 6 + n // 4 * 70))
+
+    tile(0)
     sim.press(4)
     sim.press(0)
     sim.press(0)  # Places
@@ -32,15 +38,18 @@ def preview():
     sim.press(1)
     sim.press(1)  # Watch
     sim.press(3)
-    for n in range(12):
+    for n in range(15):
         if n:
             sim.press(1)
         if n == 4:
             sim.press(2)  # IR, shared by Signal Dex and Rhythm
-        screen = Image.frombytes("P", (128, 64), pixels())
-        screen.putpalette([255, 166, 56, 35, 23, 16])
-        board.paste(screen.convert("RGB"), (7 + n % 4 * 134, 6 + n // 4 * 70))
-    board.resize((1632, 648), 0).save(ROOT / "docs/screens.png")
+        if n == 10:
+            for _ in range(28):
+                sim.step()
+        if n == 11:
+            sim.press(2)
+        tile(n + 1)
+    board.resize((1632, 858), 0).save(ROOT / "docs/screens.png")
 
 
 def desktop():

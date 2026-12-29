@@ -29,6 +29,7 @@ enum {
     GuiLayerFullscreen,
     RECORD_GUI = 0,
     RECORD_STORAGE = 1,
+    RECORD_NOTIFICATION,
     FSAM_WRITE,
     FSAM_READ,
     FSOM_OPEN_EXISTING,
@@ -38,7 +39,9 @@ enum {
 static const uint8_t subghz_device_cc1101_preset_ook_270khz_async_regs[1] = {0};
 
 static struct {
-    int refs[2], port, mutex, file, canvas;
+    int refs[3], port, mutex, file, canvas;
+    bool decoder, places_file;
+    unsigned notifications, vibrations, decoded;
     bool locked, attached, open, ir, busy, invalid, powered, rx, preset, fail_sync, dex_file;
     uint32_t now, reads, last_hz, tunes, starts, closes, writes, frames, overflow, callbacks;
     FuriMessageQueue queue;
@@ -47,6 +50,52 @@ static struct {
     void (*edge)(void*, bool, uint32_t);
     void *view_ctx, *ir_ctx;
 } hw;
+
+typedef int NotificationApp, NotificationSequence;
+static const NotificationSequence sequence_blink_blue_100 = 1, sequence_blink_green_100 = 2,
+    sequence_blink_red_100 = 3, sequence_blink_magenta_100 = 4, sequence_single_vibro = 5;
+
+static void notification_message(NotificationApp* app, const NotificationSequence* seq) {
+    assert(*app && seq && *seq >= 1 && *seq <= 5);
+    ++hw.notifications;
+    if(*seq == 5) ++hw.vibrations;
+}
+
+#ifdef PHANTOM_REAL_IR
+#include <infrared.h>
+#else
+typedef int InfraredDecoderHandler;
+typedef struct { int protocol; } InfraredMessage;
+enum { InfraredProtocolMAX = 1 };
+static InfraredDecoderHandler* infrared_alloc_decoder(void) {
+    static int decoder;
+    assert(!hw.decoder);
+    hw.decoder = true;
+    return &decoder;
+}
+static void infrared_free_decoder(InfraredDecoderHandler* decoder) {
+    assert(decoder && hw.decoder && !hw.ir);
+    hw.decoder = false;
+}
+static void infrared_reset_decoder(InfraredDecoderHandler* decoder) {
+    assert(decoder && hw.decoder);
+}
+static const InfraredMessage* infrared_decode(InfraredDecoderHandler* d, bool level, uint32_t us) {
+    assert(d && hw.decoder && us);
+    (void)level;
+    ++hw.decoded;
+    return NULL;
+}
+static const InfraredMessage* infrared_check_decoder_ready(InfraredDecoderHandler* decoder) {
+    static const InfraredMessage test = {0};
+    assert(decoder && hw.decoder);
+    return &test;
+}
+static const char* infrared_get_protocol_name(int protocol) {
+    assert(protocol == 0);
+    return "Mock";
+}
+#endif
 
 static int* furi_record_open(int id) {
     assert(!hw.refs[id]);
@@ -146,6 +195,7 @@ static bool storage_file_open(File* f, const char* path, int mode, int flags) {
     assert(f == &hw.file && !hw.open && path && flags);
     hw.open = true;
     hw.dex_file = !strncmp(path, "dex_", 4);
+    hw.places_file = !strncmp(path, "places_", 7);
     return mode == FSAM_WRITE;
 }
 static bool storage_file_close(File* f) {
@@ -156,7 +206,7 @@ static bool storage_file_close(File* f) {
 }
 static int storage_file_write(File* f, const uint8_t* data, int n) {
     assert(hw.open && f == &hw.file && n == Record &&
-           !memcmp(data, hw.dex_file ? "PHD1" : "PHZ1", 4));
+           !memcmp(data, hw.dex_file ? "PHD1" : hw.places_file ? "PHP1" : "PHZ1", 4));
     ++hw.writes;
     return n;
 }
